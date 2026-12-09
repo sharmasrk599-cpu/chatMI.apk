@@ -117,7 +117,7 @@ object DeviceContactsHelper {
         return if (!groupName.isNullOrBlank() && !inviteCode.isNullOrBlank()) {
             "Namaste! $sender has invited you to join the private group \"$groupName\" on Chatmi.\n" +
                 "Invite Code: $inviteCode\n" +
-                "Join Link: https://chatmi.app/join/$inviteCode"
+                "Join Link: https://chatmi.in/join/$inviteCode"
         } else {
             "Namaste! $sender invited you to chat and join groups on Chatmi (My Social Group). Install Chatmi and connect with us!"
         }

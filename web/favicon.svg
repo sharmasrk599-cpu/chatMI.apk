@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="ChatMI">
+  <defs>
+    <linearGradient id="cmGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F6E6E"/>
+      <stop offset="100%" stop-color="#14968F"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#cmGrad)"/>
+  <circle cx="100" cy="28" r="10" fill="#FF9933"/>
+  <circle cx="100" cy="46" r="6" fill="#138808"/>
+  <text x="58" y="82" text-anchor="middle" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="50" font-weight="800" letter-spacing="-2">CM</text>
+</svg>

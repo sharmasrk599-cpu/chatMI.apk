@@ -45,7 +45,7 @@ class QrCodeHelperTest {
             )
         }
         val decoded = reader.decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(w, h, pixels)))).text
-        assertEquals("https://chatmi.app/join/TEST8899", decoded)
+        assertEquals("https://chatmi.in/join/TEST8899", decoded)
         assertEquals(code, QrCodeHelper.extractInviteCode(decoded))
     }
 
@@ -74,6 +74,8 @@ class QrCodeHelperTest {
     @Test
     fun extractInviteCode_parsesUrlsDeepLinksAndSharedText() {
         assertEquals("ABCD1234", QrCodeHelper.extractInviteCode("abcd1234"))
+        assertEquals("ABCD1234", QrCodeHelper.extractInviteCode("https://chatmi.in/join/ABCD1234"))
+        assertEquals("ABCD1234", QrCodeHelper.extractInviteCode("https://www.chatmi.in/join/ABCD1234/"))
         assertEquals("ABCD1234", QrCodeHelper.extractInviteCode("https://chatmi.app/join/ABCD1234"))
         assertEquals("ABCD1234", QrCodeHelper.extractInviteCode("https://chatmi.app/join/ABCD1234/"))
         assertEquals("ABCD1234", QrCodeHelper.extractInviteCode("https://chatmi.app/join/ABCD1234?ref=qr&src=share"))
@@ -81,7 +83,7 @@ class QrCodeHelperTest {
         assertEquals(
             "XY78PQ99",
             QrCodeHelper.extractInviteCode(
-                "Join my group on Chatmi!\nInvite Code: XY78PQ99\nJoin Link: https://chatmi.app/join/XY78PQ99"
+                "Join my group on Chatmi!\nInvite Code: XY78PQ99\nJoin Link: https://chatmi.in/join/XY78PQ99"
             )
         )
     }

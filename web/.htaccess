@@ -1,37 +1,89 @@
-# ChatMI (chatmi.in) — Hostinger Apache Configuration
-RewriteEngine On
+# ==============================================================================
+# ChatMI Web (chatmi.in) — Hostinger Apache / LiteSpeed Configuration
+# Place this file directly inside public_html/ alongside index.html
+# ==============================================================================
 
-# Force HTTPS on Hostinger
-RewriteCond %{HTTPS} !=on
-RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+DirectoryIndex index.html
+Options -Indexes -MultiViews
+ErrorDocument 404 /index.html
 
-# Redirect www.chatmi.in -> chatmi.in (canonical)
-RewriteCond %{HTTP_HOST} ^www\.chatmi\.in$ [NC]
-RewriteRule ^(.*)$ https://chatmi.in/$1 [L,R=301]
+# Block direct HTTP access to hidden files (.htaccess, .env, .git) and deploy docs
+<FilesMatch "(^\.|HOSTINGER_DEPLOY\.md$)">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
 
-# SPA Fallback for clean URLs (e.g. /join/CODE, /messages, /video)
-RewriteCond %{REQUEST_FILENAME} !-f
-RewriteCond %{REQUEST_FILENAME} !-d
-RewriteRule ^ index.html [L]
+# Ensure proper MIME types for ES Modules, SVG, and Web App Manifest
+<IfModule mod_mime.c>
+  AddType application/javascript .js .mjs
+  AddType text/css .css
+  AddType image/svg+xml .svg
+  AddType application/manifest+json .webmanifest
+  AddType application/vnd.android.package-archive .apk
+</IfModule>
 
-# Security Headers
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+
+  # 1. Force HTTPS on Hostinger (handles reverse proxy / LiteSpeed SSL headers)
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteCond %{HTTP_HOST} !^localhost(:[0-9]+)?$ [NC]
+  RewriteCond %{HTTP_HOST} !^127\.0\.0\.1(:[0-9]+)?$ [NC]
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+  # 2. Canonicalize www.chatmi.in -> chatmi.in
+  RewriteCond %{HTTP_HOST} ^www\.chatmi\.in$ [NC]
+  RewriteRule ^ https://chatmi.in%{REQUEST_URI} [L,R=301]
+
+  # 3. Serve existing files and directories directly
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # 4. Do NOT rewrite missing static assets to index.html (prevents MIME/JS errors)
+  RewriteCond %{REQUEST_URI} \.(css|js|mjs|map|png|jpg|jpeg|gif|webp|svg|ico|woff|woff2|ttf|otf|json|webmanifest|xml|txt|apk|zip)$ [NC]
+  RewriteRule ^ - [R=404,L]
+
+  # 5. SPA Clean URL Fallback (e.g. /join/ABCD1234, /messages, /groups, /video, /profile)
+  RewriteRule ^ /index.html [L]
+</IfModule>
+
+# Security headers (COOP allows Firebase Google Sign-In popup on Hostinger)
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"
   Header always set X-Frame-Options "SAMEORIGIN"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Cross-Origin-Opener-Policy "same-origin-allow-popups"
   Header always set Permissions-Policy "camera=(self), microphone=(self)"
+
+  # Always revalidate HTML & Firebase config so updates go live immediately
+  <FilesMatch "^(index\.html|firebase-config\.js|manifest\.webmanifest)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+  </FilesMatch>
 </IfModule>
 
-# GZIP Compression
+# GZIP Compression for fast mobile & desktop loading
 <IfModule mod_deflate.c>
-  AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json image/svg+xml
+  AddOutputFilterByType DEFLATE text/html text/plain text/css application/javascript application/json application/manifest+json image/svg+xml
 </IfModule>
 
-# Browser Caching for static assets
+# Browser caching for static assets
 <IfModule mod_expires.c>
   ExpiresActive On
+  ExpiresByType text/html "access plus 0 seconds"
   ExpiresByType text/css "access plus 7 days"
   ExpiresByType application/javascript "access plus 7 days"
-  ExpiresByType image/png "access plus 30 days"
   ExpiresByType image/svg+xml "access plus 30 days"
+  ExpiresByType image/png "access plus 30 days"
+  ExpiresByType image/webp "access plus 30 days"
+  ExpiresByType image/x-icon "access plus 30 days"
 </IfModule>

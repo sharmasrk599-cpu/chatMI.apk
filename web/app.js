@@ -19,6 +19,7 @@ import {
   addDoc,
   writeBatch,
   query,
+  where,
   orderBy,
   limit,
   onSnapshot,
@@ -45,7 +46,18 @@ const STRINGS = {
     myGroups: "My Groups",
     invitations: "Group Invitations",
     videoTitle: "HD Video Calling",
-    videoSub: "1080p Group & Direct Video Calls"
+    videoSub: "1080p Group & Direct Video Calls",
+    signinHeading: "Sign In to ChatMI",
+    signinDesc: "Log in with your Email ID or Mobile Number and 6-digit numeric password.",
+    signinBtn: "Sign In",
+    googleSigninBtn: "Continue with Google",
+    signupHeading: "Create Your ChatMI Account",
+    signupDesc: "Enter only your Username, Email ID, or Mobile Number and a 6-digit numeric password.",
+    signupBtn: "Create Account",
+    googleSignupBtn: "Sign Up with Google",
+    forgotHeading: "Forgot Password & Recovery",
+    forgotDesc: "Verify with Google to set a new 6-digit numeric password for your Email ID or Mobile Number.",
+    forgotBtn: "Verify & Reset 6-Digit Password"
   },
   hi: {
     appName: "चैटमी (ChatMI)",
@@ -63,7 +75,18 @@ const STRINGS = {
     myGroups: "मेरे ग्रुप",
     invitations: "ग्रुप निमंत्रण",
     videoTitle: "HD वीडियो कॉलिंग",
-    videoSub: "1080p ग्रुप और प्राइवेट वीडियो कॉल"
+    videoSub: "1080p ग्रुप और प्राइवेट वीडियो कॉल",
+    signinHeading: "ChatMI में साइन इन करें",
+    signinDesc: "अपने ईमेल आईडी या मोबाइल नंबर और 6 अंकों के पासवर्ड से लॉगिन करें।",
+    signinBtn: "साइन इन करें",
+    googleSigninBtn: "Google से लॉगिन करें",
+    signupHeading: "नया ChatMI खाता बनाएँ",
+    signupDesc: "केवल अपना नाम/ईमेल/मोबाइल नंबर और 6 अंकों का संख्यात्मक पासवर्ड दर्ज करें।",
+    signupBtn: "नया खाता बनाएँ",
+    googleSignupBtn: "Google से साइन अप करें",
+    forgotHeading: "पासवर्ड रीसेट और रिकवरी",
+    forgotDesc: "नया 6 अंकों का पासवर्ड सेट करने के लिए Google से सत्यापित करें।",
+    forgotBtn: "सत्यापित करें और पासवर्ड रीसेट करें"
   }
 };
 
@@ -366,6 +389,7 @@ function applyWallpaper(wall) {
 function applyLanguage(lang) {
   state.lang = lang === "hi" ? "hi" : "en";
   localStorage.setItem("chatmi_lang", state.lang);
+  document.documentElement.lang = state.lang;
   const s = STRINGS[state.lang];
   $("auth-app-name").textContent = s.appName;
   $("auth-subtitle").textContent = s.subtitle;
@@ -373,6 +397,26 @@ function applyLanguage(lang) {
   $("tab-label-signin").textContent = s.tabSignIn;
   $("tab-label-signup").textContent = s.tabSignUp;
   $("tab-label-forgot").textContent = s.tabForgot;
+
+  const authTextMap = [
+    ["signin-heading", s.signinHeading],
+    ["signin-desc", s.signinDesc],
+    ["signin-submit-btn", s.signinBtn],
+    ["google-signin-btn", s.googleSigninBtn],
+    ["signup-heading", s.signupHeading],
+    ["signup-desc", s.signupDesc],
+    ["signup-submit-btn", s.signupBtn],
+    ["google-signup-btn", s.googleSignupBtn],
+    ["forgot-heading", s.forgotHeading],
+    ["forgot-desc", s.forgotDesc],
+    ["forgot-submit-btn", s.forgotBtn]
+  ];
+  authTextMap.forEach(([id, txt]) => {
+    const node = $(id);
+    if (!node) return;
+    node.textContent = txt;
+    if (node.tagName === "BUTTON") delete node.dataset.origLabel;
+  });
 
   document.querySelectorAll("[data-i18n]").forEach((node) => {
     const key = node.dataset.i18n;
@@ -496,6 +540,25 @@ async function ensureUserBootstrap(firebaseUser) {
       updatedAt: serverTimestamp()
     });
   }
+
+  const settingsRef = doc(db, "users", uid, "settings", "preferences");
+  const existingSettings = await getDoc(settingsRef);
+  if (!existingSettings.exists()) {
+    batch.set(settingsRef, {
+      userId: uid,
+      notificationsEnabled: true,
+      quietHoursEnabled: false,
+      quietStartHour: 22,
+      quietEndHour: 7,
+      importantAnnouncementsOnly: false,
+      readReceiptsEnabled: true,
+      autoDownloadMedia: true,
+      compressMediaOnUpload: true,
+      language: state.lang === "hi" ? "hi" : "en",
+      themeMode: state.theme === "dark" ? "DARK" : "LIGHT",
+      updatedAt: serverTimestamp()
+    });
+  }
   await batch.commit();
 }
 
@@ -525,9 +588,9 @@ function startUserSubscriptions(uid) {
     })
   );
 
-  // 2. Platform Config (Android APK download URL & updates)
+  // 2. Platform Config (Android APK download URL & updates — matches Android platform_config/settings)
   state.unsubs.push(
-    onSnapshot(doc(db, "platform_config", "global"), (snap) => {
+    onSnapshot(doc(db, "platform_config", "settings"), (snap) => {
       state.platformConfig = snap.exists() ? snap.data() : {};
       renderAndroidDownloadBanner();
     }, () => {})
@@ -580,10 +643,10 @@ function startUserSubscriptions(uid) {
     )
   );
 
-  // 6. Public Directory (Members for Contacts / Video Call / Bulk)
+  // 6. Public Directory (Members for Contacts / Video Call / Bulk — must filter accountStatus == ACTIVE per rules)
   state.unsubs.push(
     onSnapshot(
-      query(collection(db, "public_profiles"), limit(200)),
+      query(collection(db, "public_profiles"), where("accountStatus", "==", "ACTIVE"), limit(200)),
       (snap) => {
         state.directory = snap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
@@ -876,23 +939,44 @@ function openGroupChat(groupId) {
     }, () => {})
   );
 
-  // Subscribe to messages
+  // Subscribe to messages (filter by groupId per Firestore Security Rules, with index-free fallback)
+  const applyMessagesSnapshot = (snap, sortClientSide = false) => {
+    const msgs = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((m) => !m.deleted);
+    if (sortClientSide) {
+      msgs.sort((a, b) => {
+        const ta = typeof a.createdAt?.toMillis === "function" ? a.createdAt.toMillis() : 0;
+        const tb = typeof b.createdAt?.toMillis === "function" ? b.createdAt.toMillis() : 0;
+        return ta - tb;
+      });
+    }
+    state.activeMessages = msgs;
+    renderChatMessages();
+  };
+
   state.chatUnsubs.push(
     onSnapshot(
-      query(collection(db, "groups", groupId, "messages"), orderBy("createdAt", "asc"), limit(150)),
-      (snap) => {
-        state.activeMessages = snap.docs
-          .map((d) => ({ id: d.id, ...d.data() }))
-          .filter((m) => !m.deleted);
-        renderChatMessages();
-      },
-      (err) => showToast(err.message || "Unable to load messages")
+      query(collection(db, "groups", groupId, "messages"), where("groupId", "==", groupId), orderBy("createdAt", "asc"), limit(150)),
+      (snap) => applyMessagesSnapshot(snap, false),
+      () => {
+        state.chatUnsubs.push(
+          onSnapshot(
+            query(collection(db, "groups", groupId, "messages"), where("groupId", "==", groupId), limit(150)),
+            (snap2) => applyMessagesSnapshot(snap2, true),
+            (err2) => showToast(err2.message || "Unable to load messages")
+          )
+        );
+      }
     )
   );
 
   // Reset unread badge on membership
   if (state.user && mem && Number(mem.unreadCount || 0) > 0) {
-    updateDoc(doc(db, "users", state.user.uid, "memberships", groupId), { unreadCount: 0 }).catch(() => {});
+    updateDoc(doc(db, "users", state.user.uid, "memberships", groupId), {
+      unreadCount: 0,
+      updatedAt: serverTimestamp()
+    }).catch(() => {});
   }
 }
 
@@ -927,8 +1011,11 @@ function renderChatMessages() {
         text: `${msg.senderName || "Member"}${isAnnouncement ? " • Announcement" : ""}`
       }));
     }
-    if (msg.replyToPreview) {
-      children.push(el("div", { class: "msg-reply-ref", text: `↩ ${msg.replyToPreview}` }));
+    const replyLabel = msg.replyToSnippet
+      ? `${msg.replyToSenderName ? `${msg.replyToSenderName}: ` : ""}${msg.replyToSnippet}`
+      : (msg.replyToPreview || "");
+    if (replyLabel) {
+      children.push(el("div", { class: "msg-reply-ref", text: `↩ ${replyLabel}` }));
     }
     children.push(el("div", { class: "msg-text", text: msg.text || msg.attachmentName || "(Media)" }));
     children.push(el("span", { class: "msg-meta", text: `${formatTime(msg.createdAt)} • ✓✓ ${msg.readCount || 1}` }));
@@ -968,13 +1055,65 @@ async function recordFirestoreReadReceipt(groupId, messageId) {
     const receiptRef = doc(db, "groups", groupId, "messages", messageId, "receipts", state.user.uid);
     const snap = await getDoc(receiptRef);
     if (!snap.exists()) {
+      const userName = (state.profile?.displayName || state.user.displayName || "Member").slice(0, 80);
       await setDoc(receiptRef, {
+        groupId,
+        messageId,
         userId: state.user.uid,
-        displayName: state.profile?.displayName || state.user.displayName || "Member",
-        readAt: serverTimestamp()
+        userName,
+        status: "READ",
+        readAt: serverTimestamp(),
+        downloaded: false,
+        progressPercent: 100,
+        completed: true,
+        updatedAt: serverTimestamp()
       });
     }
   } catch { /* ignore if rules disallow */ }
+}
+
+function buildMessagePayload({
+  groupId,
+  senderRole = "MEMBER",
+  text = "",
+  isAnnouncement = false,
+  replyTarget = null,
+  forwardedFromGroup = "",
+  memberCount = 1
+}) {
+  const validRole = ["OWNER", "ADMIN", "MODERATOR", "MEMBER"].includes(senderRole) ? senderRole : "MEMBER";
+  const senderName = (state.profile?.displayName || state.user?.displayName || "Member").slice(0, 80);
+  const payload = {
+    groupId,
+    senderId: state.user.uid,
+    senderName,
+    senderRole: validRole,
+    contentType: isAnnouncement ? "ANNOUNCEMENT" : "TEXT",
+    text: String(text || "").trim().slice(0, 4000),
+    formattedStyle: isAnnouncement ? "URGENT" : "NORMAL",
+    pinned: false,
+    urgent: Boolean(isAnnouncement),
+    deliveredCount: 1,
+    readCount: 1,
+    downloadCount: 0,
+    watchedCount: 0,
+    completedWatchCount: 0,
+    listenedCount: 0,
+    completedListenCount: 0,
+    totalMembersSnapshot: Math.min(50000, Math.max(1, Math.round(Number(memberCount) || 1))),
+    deleted: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  };
+  if (replyTarget?.id) {
+    payload.replyToMessageId = String(replyTarget.id).slice(0, 128);
+    payload.replyToSenderName = String(replyTarget.senderName || "Member").slice(0, 80);
+    payload.replyToSnippet = String(replyTarget.text || "").slice(0, 200);
+  }
+  if (forwardedFromGroup) {
+    payload.forwardedFromGroup = String(forwardedFromGroup).slice(0, 100);
+  }
+  return payload;
 }
 
 function updateReplyBanner() {
@@ -993,22 +1132,19 @@ async function sendCurrentChatMessage(text, isAnnouncement) {
   const clean = text.trim();
   if (!clean) return;
   const mem = state.memberships.find((m) => (m.groupId || m.id) === state.activeGroupId);
-  const senderName = state.profile?.displayName || state.user.displayName || "Member";
 
   try {
-    const msgRef = await addDoc(collection(db, "groups", state.activeGroupId, "messages"), {
-      groupId: state.activeGroupId,
-      senderId: state.user.uid,
-      senderName,
-      senderRole: mem?.role || "MEMBER",
-      contentType: isAnnouncement ? "ANNOUNCEMENT" : "TEXT",
-      text: clean.slice(0, 4000),
-      replyToMessageId: state.replyTarget?.id || "",
-      replyToPreview: state.replyTarget ? `${state.replyTarget.senderName}: ${(state.replyTarget.text || "").slice(0, 60)}` : "",
-      readCount: 1,
-      deleted: false,
-      createdAt: serverTimestamp()
-    });
+    const msgRef = await addDoc(
+      collection(db, "groups", state.activeGroupId, "messages"),
+      buildMessagePayload({
+        groupId: state.activeGroupId,
+        senderRole: mem?.role || "MEMBER",
+        text: clean,
+        isAnnouncement,
+        replyTarget: state.replyTarget,
+        memberCount: state.activeGroup?.memberCount || mem?.memberCount || 1
+      })
+    );
     markLocalMessageRead(state.activeGroupId, msgRef.id);
     await updateDoc(doc(db, "users", state.user.uid, "memberships", state.activeGroupId), {
       lastMessagePreview: clean.slice(0, 120),
@@ -1036,46 +1172,64 @@ function generateInviteCode() {
 }
 
 async function createNewGroup(name, description, rules, maxMembers) {
+  const cleanName = name.trim().slice(0, 80);
+  if (cleanName.length < 2) {
+    showToast("Group name must be at least 2 characters");
+    return;
+  }
+  const cleanDesc = description.trim().slice(0, 400);
+  const cleanRules = rules.trim().slice(0, 600);
   const uid = state.user.uid;
-  const displayName = state.profile?.displayName || state.user.displayName || "Owner";
+  const displayName = (state.profile?.displayName || state.user.displayName || "Owner").slice(0, 80);
   const groupRef = doc(collection(db, "groups"));
   const groupId = groupRef.id;
   const inviteCode = generateInviteCode();
   const batch = writeBatch(db);
 
   batch.set(groupRef, {
-    name: name.trim().slice(0, 80),
-    description: description.trim().slice(0, 400),
-    rules: rules.trim().slice(0, 600),
+    name: cleanName,
+    description: cleanDesc,
+    rulesText: cleanRules,
     category: "Community",
     ownerId: uid,
     ownerName: displayName,
     inviteCode,
     inviteEnabled: true,
-    postingMode: "ALL_MEMBERS",
     approvalRequired: false,
-    discoverable: false,
-    maxMembers: Math.min(20000, Math.max(10, Number(maxMembers) || 20000)),
+    postingMode: "ALL_MEMBERS",
+    allowReplies: true,
+    allowDownloads: true,
     memberCount: 1,
+    maxMembers: Math.min(50000, Math.max(10, Math.round(Number(maxMembers) || 20000))),
+    messageCount: 0,
+    announcementCount: 0,
+    documentCount: 0,
+    mediaCount: 0,
+    discoverable: false,
     status: "ACTIVE",
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   });
 
   batch.set(doc(db, "groups", groupId, "members", uid), {
+    groupId,
     userId: uid,
     displayName,
     role: "OWNER",
     status: "ACTIVE",
-    joinedAt: serverTimestamp()
+    muted: false,
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
   });
 
   batch.set(doc(db, "users", uid, "memberships", groupId), {
     groupId,
     userId: uid,
-    groupName: name.trim().slice(0, 80),
-    groupDescription: description.trim().slice(0, 400),
+    groupName: cleanName,
+    groupDescription: cleanDesc,
     role: "OWNER",
+    muted: false,
+    urgentOnly: false,
     memberCount: 1,
     unreadCount: 0,
     lastMessagePreview: "Group created",
@@ -1086,87 +1240,111 @@ async function createNewGroup(name, description, rules, maxMembers) {
   batch.set(doc(db, "invite_codes", inviteCode), {
     code: inviteCode,
     groupId,
-    groupName: name.trim().slice(0, 80),
-    groupDescription: description.trim().slice(0, 400),
+    groupName: cleanName,
+    groupDescription: cleanDesc,
     ownerId: uid,
     enabled: true,
     approvalRequired: false,
     updatedAt: serverTimestamp()
   });
 
-  await batch.commit();
-  closeModal();
-  showToast(`Group created! Invite code: ${inviteCode}`);
-  openGroupChat(groupId);
+  try {
+    await batch.commit();
+    closeModal();
+    showToast(`Group created! Invite code: ${inviteCode}`);
+    openGroupChat(groupId);
+  } catch (err) {
+    showToast(err.message || "Could not create group");
+  }
 }
 
 async function joinGroupByInviteCode(rawInput) {
-  const cleanCode = rawInput.trim().replace(/^.*\/join\//i, "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const cleanCode = String(rawInput || "").trim().replace(/^.*\/join\//i, "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
   if (cleanCode.length < 4) {
     showToast("Please enter a valid invite code");
     return;
   }
-  const snap = await getDoc(doc(db, "invite_codes", cleanCode));
-  if (!snap.exists() || snap.data().enabled === false) {
-    showToast("Invalid or disabled invite code");
-    return;
+  try {
+    const snap = await getDoc(doc(db, "invite_codes", cleanCode));
+    if (!snap.exists() || snap.data().enabled === false) {
+      showToast("Invalid or disabled invite code");
+      return;
+    }
+    const rec = snap.data();
+    const uid = state.user.uid;
+    const displayName = (state.profile?.displayName || state.user.displayName || "Member").slice(0, 80);
+    const batch = writeBatch(db);
+    batch.set(doc(db, "groups", rec.groupId, "members", uid), {
+      groupId: rec.groupId,
+      userId: uid,
+      displayName,
+      inviteCodeUsed: cleanCode,
+      role: "MEMBER",
+      status: "ACTIVE",
+      muted: false,
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    batch.set(doc(db, "users", uid, "memberships", rec.groupId), {
+      groupId: rec.groupId,
+      userId: uid,
+      groupName: (rec.groupName || "Group").slice(0, 100),
+      groupDescription: (rec.groupDescription || "").slice(0, 500),
+      role: "MEMBER",
+      muted: false,
+      urgentOnly: false,
+      memberCount: 1,
+      unreadCount: 0,
+      lastMessagePreview: "Joined via invite code",
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    batch.update(doc(db, "groups", rec.groupId), { memberCount: increment(1), updatedAt: serverTimestamp() });
+    await batch.commit();
+    closeModal();
+    showToast(`Joined ${rec.groupName}!`);
+    openGroupChat(rec.groupId);
+  } catch (err) {
+    showToast(err.message || "Could not join group");
   }
-  const rec = snap.data();
-  const uid = state.user.uid;
-  const displayName = state.profile?.displayName || state.user.displayName || "Member";
-  const batch = writeBatch(db);
-  batch.set(doc(db, "groups", rec.groupId, "members", uid), {
-    userId: uid,
-    displayName,
-    role: "MEMBER",
-    status: "ACTIVE",
-    joinedAt: serverTimestamp()
-  });
-  batch.set(doc(db, "users", uid, "memberships", rec.groupId), {
-    groupId: rec.groupId,
-    userId: uid,
-    groupName: rec.groupName || "Group",
-    groupDescription: rec.groupDescription || "",
-    role: "MEMBER",
-    memberCount: 1,
-    unreadCount: 0,
-    lastMessagePreview: "Joined via invite code",
-    joinedAt: serverTimestamp(),
-    updatedAt: serverTimestamp()
-  });
-  batch.update(doc(db, "groups", rec.groupId), { memberCount: increment(1), updatedAt: serverTimestamp() });
-  await batch.commit();
-  closeModal();
-  showToast(`Joined ${rec.groupName}!`);
-  openGroupChat(rec.groupId);
 }
 
 async function acceptInvitation(inv) {
   const uid = state.user.uid;
-  const displayName = state.profile?.displayName || state.user.displayName || "Member";
+  const displayName = (state.profile?.displayName || state.user.displayName || "Member").slice(0, 80);
   const batch = writeBatch(db);
   batch.set(doc(db, "groups", inv.groupId, "members", uid), {
+    groupId: inv.groupId,
     userId: uid,
     displayName,
     role: "MEMBER",
     status: "ACTIVE",
-    joinedAt: serverTimestamp()
+    muted: false,
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
   });
   batch.set(doc(db, "users", uid, "memberships", inv.groupId), {
     groupId: inv.groupId,
     userId: uid,
-    groupName: inv.groupName || "Group",
-    groupDescription: inv.groupDescription || "",
+    groupName: (inv.groupName || "Group").slice(0, 100),
+    groupDescription: (inv.groupDescription || "").slice(0, 500),
     role: "MEMBER",
-    memberCount: inv.memberCount || 1,
+    muted: false,
+    urgentOnly: false,
+    memberCount: Math.max(1, Number(inv.memberCount) || 1),
     unreadCount: 0,
+    lastMessagePreview: "Joined group",
     joinedAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   });
   batch.update(doc(db, "users", uid, "invitations", inv.groupId), { status: "ACCEPTED", updatedAt: serverTimestamp() });
-  await batch.commit();
-  showToast(`Joined ${inv.groupName}`);
-  openGroupChat(inv.groupId);
+  try {
+    await batch.commit();
+    showToast(`Joined ${inv.groupName}`);
+    openGroupChat(inv.groupId);
+  } catch (err) {
+    showToast(err.message || "Could not accept invitation");
+  }
 }
 
 async function declineInvitation(inv) {
@@ -1365,18 +1543,17 @@ function openBulkMessageModal() {
       if (!txt || selected.size === 0) { showToast("Select at least 1 group and enter a message"); return; }
       let sent = 0;
       for (const gId of selected) {
+        const mem = state.memberships.find((m) => (m.groupId || m.id) === gId);
         try {
-          await addDoc(collection(db, "groups", gId, "messages"), {
-            groupId: gId,
-            senderId: state.user.uid,
-            senderName: state.profile?.displayName || "Member",
-            senderRole: "MEMBER",
-            contentType: "TEXT",
-            text: txt,
-            readCount: 1,
-            deleted: false,
-            createdAt: serverTimestamp()
-          });
+          await addDoc(
+            collection(db, "groups", gId, "messages"),
+            buildMessagePayload({
+              groupId: gId,
+              senderRole: mem?.role || "MEMBER",
+              text: txt,
+              memberCount: mem?.memberCount || 1
+            })
+          );
           sent += 1;
         } catch {}
       }
@@ -1411,13 +1588,27 @@ function openAdminDashboardModal() {
     class: "stack-md",
     onsubmit: async (e) => {
       e.preventDefault();
+      const cleanUrl = urlIn.value.trim();
+      if (cleanUrl && !cleanUrl.startsWith("https://")) {
+        showToast("Download URL must start with https://");
+        return;
+      }
       try {
-        await setDoc(doc(db, "platform_config", "global"), {
-          latestVersionCode: Number(verCodeIn.value) || 2,
-          latestVersionName: verNameIn.value.trim() || "1.1",
-          updateUrl: urlIn.value.trim(),
-          updateNotes: notesIn.value.trim(),
-          updatePublishedAt: serverTimestamp()
+        await setDoc(doc(db, "platform_config", "settings"), {
+          maxFileSizeMb: Math.min(2048, Math.max(1, Math.round(Number(state.platformConfig.maxFileSizeMb) || 25))),
+          maxGroupMembers: Math.min(50000, Math.max(10, Math.round(Number(state.platformConfig.maxGroupMembers) || 20000))),
+          notificationBatchWindowSec: Math.min(3600, Math.max(1, Math.round(Number(state.platformConfig.notificationBatchWindowSec) || 10))),
+          allowPublicGroupCreation: state.platformConfig.allowPublicGroupCreation ?? true,
+          latestVersionCode: Math.min(999999, Math.max(1, Math.round(Number(verCodeIn.value) || 2))),
+          latestVersionName: (verNameIn.value.trim() || "1.1").slice(0, 32),
+          updateTitle: "ChatMI Mobile Update",
+          updateNotes: notesIn.value.trim().slice(0, 1000),
+          updateUrl: cleanUrl.slice(0, 1000),
+          forceUpdate: Boolean(state.platformConfig.forceUpdate),
+          autoUpdateEnabled: state.platformConfig.autoUpdateEnabled ?? true,
+          updatePublishedAt: serverTimestamp(),
+          updatedBy: state.user.uid,
+          updatedAt: serverTimestamp()
         }, { merge: true });
         showToast("Update & APK link published live!");
         closeModal();
@@ -1447,7 +1638,7 @@ function openLegalModal(type) {
     openModal("ChatMI Privacy Policy (chatmi.in)", [
       el("p", { text: "ChatMI (chatmi.in) collects only the account profile, private group messages, and settings required to deliver secure real-time group messaging and HD video calling." }),
       el("p", { text: "All private groups are invite-only and protected by Cloud Firestore Zero-Trust Security Rules. We never sell your phone number, contacts, or messages to third parties." }),
-      el("p", { class: "muted-xs", text: "Contact: support@chatmi.app • Domain: https://chatmi.in" })
+      el("p", { class: "muted-xs", text: "Contact: support@chatmi.in • Domain: https://chatmi.in" })
     ]);
   } else {
     openModal("ChatMI Terms & Conditions (v2.0)", [
@@ -1458,14 +1649,67 @@ function openLegalModal(type) {
   }
 }
 
-/* ===================== TAB SWITCHING ===================== */
-function switchTab(tab) {
-  state.activeTab = tab;
+/* ===================== TAB SWITCHING & SPA ROUTING ===================== */
+const VALID_TABS = new Set(["home", "groups", "messages", "video", "profile"]);
+const PENDING_JOIN_CODE_KEY = "chatmi_pending_join_code_v1";
+
+function switchTab(tab, syncUrl = true) {
+  const safeTab = VALID_TABS.has(tab) ? tab : "messages";
+  state.activeTab = safeTab;
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
-  $(`tab-${tab}`).classList.remove("hidden");
+  $(`tab-${safeTab}`).classList.remove("hidden");
   document.querySelectorAll(".nav-item").forEach((b) => {
-    b.classList.toggle("active", b.dataset.tab === tab);
+    b.classList.toggle("active", b.dataset.tab === safeTab);
   });
+  if (syncUrl && state.user) {
+    const targetPath = safeTab === "messages" ? "/" : `/${safeTab}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ tab: safeTab }, "", targetPath);
+    }
+  }
+}
+
+function parseRoutePath(pathname) {
+  const clean = String(pathname || "/").replace(/\/+$/, "") || "/";
+  const joinMatch = clean.match(/^\/join\/([A-Za-z0-9]{4,32})$/i);
+  if (joinMatch) return { type: "join", code: joinMatch[1].toUpperCase() };
+  if (clean === "/") return { type: "root" };
+  const slug = clean.slice(1).toLowerCase();
+  if (VALID_TABS.has(slug)) return { type: "tab", tab: slug };
+  if (slug === "privacy" || slug === "terms") return { type: "legal", legal: slug };
+  if (slug === "login" || slug === "signin" || slug === "signup" || slug === "register") {
+    return { type: "auth", mode: slug === "signup" || slug === "register" ? "signup" : "signin" };
+  }
+  return { type: "notfound" };
+}
+
+function setAuthMode(mode) {
+  document.querySelectorAll("[data-auth-mode]").forEach((b) => {
+    const active = b.dataset.authMode === mode;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", String(active));
+  });
+  $("form-signin").classList.toggle("hidden", mode !== "signin");
+  $("form-signup").classList.toggle("hidden", mode !== "signup");
+  $("form-forgot").classList.toggle("hidden", mode !== "forgot");
+}
+
+function applyInitialRoutePreAuth() {
+  const route = parseRoutePath(window.location.pathname);
+  if (route.type === "join") {
+    try { sessionStorage.setItem(PENDING_JOIN_CODE_KEY, route.code); } catch {}
+    showToast(
+      state.lang === "hi"
+        ? `ग्रुप कोड ${route.code} से जुड़ने के लिए साइन इन करें।`
+        : `Sign in to join group invite code ${route.code}.`
+    );
+  } else if (route.type === "legal") {
+    openLegalModal(route.legal);
+  } else if (route.type === "auth") {
+    setAuthMode(route.mode);
+  } else if (route.type === "notfound") {
+    window.history.replaceState({}, "", "/");
+  }
 }
 
 /* ===================== EVENT WIRING ===================== */
@@ -1492,17 +1736,7 @@ function bindEvents() {
 
   // Auth mode switcher
   document.querySelectorAll("[data-auth-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const mode = btn.dataset.authMode;
-      document.querySelectorAll("[data-auth-mode]").forEach((b) => {
-        const active = b.dataset.authMode === mode;
-        b.classList.toggle("active", active);
-        b.setAttribute("aria-selected", String(active));
-      });
-      $("form-signin").classList.toggle("hidden", mode !== "signin");
-      $("form-signup").classList.toggle("hidden", mode !== "signup");
-      $("form-forgot").classList.toggle("hidden", mode !== "forgot");
-    });
+    btn.addEventListener("click", () => setAuthMode(btn.dataset.authMode));
   });
 
   // 6-digit numeric PIN input filtering + counter + eye toggle
@@ -1767,20 +2001,22 @@ function bindEvents() {
       type: "button",
       class: "list-action-row",
       onclick: async () => {
-        await addDoc(collection(db, "groups", m.groupId || m.id, "messages"), {
-          groupId: m.groupId || m.id,
-          senderId: state.user.uid,
-          senderName: state.profile?.displayName || "Member",
-          senderRole: m.role || "MEMBER",
-          contentType: "TEXT",
-          text: msg?.text || "",
-          forwardedFromGroup: state.activeGroup?.name || "Group",
-          readCount: 1,
-          deleted: false,
-          createdAt: serverTimestamp()
-        });
-        closeModal();
-        showToast(`Forwarded to ${m.groupName}`);
+        try {
+          await addDoc(
+            collection(db, "groups", m.groupId || m.id, "messages"),
+            buildMessagePayload({
+              groupId: m.groupId || m.id,
+              senderRole: m.role || "MEMBER",
+              text: msg?.text || "",
+              forwardedFromGroup: state.activeGroup?.name || "Group",
+              memberCount: m.memberCount || 1
+            })
+          );
+          closeModal();
+          showToast(`Forwarded to ${m.groupName}`);
+        } catch (err) {
+          showToast(err.message || "Could not forward message");
+        }
       }
     }, [el("span", { text: m.groupName || "Group" }), el("span", { text: "↪" })]));
     openModal("Forward Message To", nodes);
@@ -1792,7 +2028,14 @@ function bindEvents() {
     if (panel.classList.contains("hidden") || !state.selectedDetailMessage || !state.activeGroupId) return;
     list.replaceChildren(el("span", { class: "muted-xs", text: "Loading receipts..." }));
     try {
-      const snap = await getDocs(collection(db, "groups", state.activeGroupId, "messages", state.selectedDetailMessage.id, "receipts"));
+      const snap = await getDocs(
+        query(
+          collection(db, "groups", state.activeGroupId, "messages", state.selectedDetailMessage.id, "receipts"),
+          where("groupId", "==", state.activeGroupId),
+          where("messageId", "==", state.selectedDetailMessage.id),
+          limit(100)
+        )
+      );
       list.replaceChildren();
       if (snap.empty) {
         list.appendChild(el("span", { class: "muted-xs", text: "No receipts recorded yet." }));
@@ -1800,8 +2043,8 @@ function bindEvents() {
         snap.docs.forEach((d) => {
           const r = d.data();
           list.appendChild(el("div", { class: "row-between" }, [
-            el("span", { text: `✓✓ ${r.displayName || "Member"}` }),
-            el("span", { class: "muted-xs", text: formatFullTime(r.readAt) })
+            el("span", { text: `✓✓ ${r.userName || r.displayName || "Member"}` }),
+            el("span", { class: "muted-xs", text: formatFullTime(r.readAt || r.updatedAt) })
           ]));
         });
       }
@@ -1901,12 +2144,33 @@ function bindEvents() {
   });
 }
 
-/* ===================== BOOTSTRAP ===================== */
+/* ===================== BOOTSTRAP & SPA ROUTER ===================== */
 applyTheme(state.theme);
 applyWallpaper(state.wallpaper);
 applyLanguage(state.lang);
 renderAndroidDownloadBanner();
 bindEvents();
+applyInitialRoutePreAuth();
+
+window.addEventListener("popstate", () => {
+  const route = parseRoutePath(window.location.pathname);
+  if (route.type === "legal") {
+    openLegalModal(route.legal);
+    return;
+  }
+  if (!state.user) {
+    if (route.type === "auth") setAuthMode(route.mode);
+    return;
+  }
+  if (route.type === "tab") {
+    switchTab(route.tab, false);
+  } else if (route.type === "join") {
+    window.history.replaceState({}, "", "/");
+    joinGroupByInviteCode(route.code);
+  } else {
+    switchTab("messages", false);
+  }
+});
 
 if (auth) {
   getRedirectResult(auth)
@@ -1945,14 +2209,25 @@ if (auth) {
     }
     $("auth-view").classList.add("hidden");
     $("app-shell").classList.remove("hidden");
-    switchTab("messages"); // Default post-login landing on Messages
+
+    const route = parseRoutePath(window.location.pathname);
+    const initialTab = route.type === "tab" ? route.tab : "messages";
+    switchTab(initialTab, false);
+    if (route.type === "legal") openLegalModal(route.legal);
     startUserSubscriptions(user.uid);
 
-    // Handle /join/<CODE> deep links on chatmi.in
-    const match = window.location.pathname.match(/\/join\/([A-Za-z0-9]+)/i);
-    if (match && match[1]) {
+    // Handle /join/<CODE> deep links (either direct or captured before login)
+    let pendingCode = route.type === "join" ? route.code : null;
+    try {
+      const stored = sessionStorage.getItem(PENDING_JOIN_CODE_KEY);
+      if (!pendingCode && stored) pendingCode = stored;
+      sessionStorage.removeItem(PENDING_JOIN_CODE_KEY);
+    } catch {}
+    if (pendingCode) {
       window.history.replaceState({}, "", "/");
-      joinGroupByInviteCode(match[1]);
+      joinGroupByInviteCode(pendingCode);
+    } else if (route.type === "notfound" || route.type === "auth") {
+      window.history.replaceState({}, "", "/");
     }
   });
 }

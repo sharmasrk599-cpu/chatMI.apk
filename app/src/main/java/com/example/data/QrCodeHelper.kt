@@ -34,7 +34,7 @@ import kotlin.math.max
 object QrCodeHelper {
 
     private val CHATMI_URL_REGEX = Regex(
-        pattern = """(?:https?://)?(?:www\.)?chatmi\.app/join/([A-Za-z0-9]{4,32})""",
+        pattern = """(?:https?://)?(?:www\.)?chatmi\.(?:in|app)/join/([A-Za-z0-9]{4,32})""",
         option = RegexOption.IGNORE_CASE
     )
     private val CHATMI_SCHEME_REGEX = Regex(
@@ -48,13 +48,13 @@ object QrCodeHelper {
 
     fun buildInviteUrl(inviteCode: String): String {
         val clean = inviteCode.trim().uppercase().filter { it.isLetterOrDigit() }
-        return "https://chatmi.app/join/$clean"
+        return "https://chatmi.in/join/$clean"
     }
 
     /**
      * Extracts a clean alphanumeric uppercase invite code from:
      * - Raw code: "AB12CD34" or "ab12-cd34"
-     * - HTTPS invite link: "https://chatmi.app/join/AB12CD34", ".../AB12CD34/", ".../AB12CD34?ref=qr"
+     * - HTTPS invite link: "https://chatmi.in/join/AB12CD34", "https://chatmi.app/join/AB12CD34?ref=qr"
      * - Custom deep link: "chatmi://join/AB12CD34"
      * - Multi-line shared invite messages containing the link or "Invite Code: AB12CD34"
      */
