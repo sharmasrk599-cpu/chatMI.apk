@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="chatmi_media" path="chatmi_media/" />
+    <cache-path name="chatmi_exports" path="exports/" />
+    <cache-path name="chatmi_drive_backups" path="drive_backups/" />
+</paths>

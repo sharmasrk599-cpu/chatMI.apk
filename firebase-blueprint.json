@@ -1,0 +1,345 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile containing PII such as email and mobile number, readable only by the owner or platform admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User full name" },
+        "email": { "type": "string", "description": "Verified Google email address" },
+        "countryCode": { "type": "string", "description": "Dialing country code, default +91" },
+        "phoneNumber": { "type": "string", "description": "User mobile number" },
+        "about": { "type": "string", "description": "User bio or about status" },
+        "photoUrl": { "type": "string", "description": "Profile avatar URI or HTTPS URL" },
+        "role": { "type": "string", "enum": ["MEMBER", "MODERATOR", "ADMIN", "SUPER_ADMIN"] },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "language": { "type": "string", "enum": ["en", "hi"] },
+        "themeMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"] },
+        "readReceiptsEnabled": { "type": "boolean" },
+        "showPhoneToMembers": { "type": "boolean" },
+        "blockedUserIds": { "type": "array", "description": "Bounded list of blocked user UIDs (max 100)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "countryCode", "role", "accountStatus", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII directory profile for group member lookup and search.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "about": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "phoneMasked": { "type": "string" },
+        "role": { "type": "string", "enum": ["MEMBER", "MODERATOR", "ADMIN", "SUPER_ADMIN"] },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "role", "accountStatus", "createdAt", "updatedAt"]
+    },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "Per-user index of joined groups for O(1) My Groups listing at 20,000-member scale.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "userId": { "type": "string" },
+        "groupName": { "type": "string" },
+        "groupDescription": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN", "MODERATOR", "MEMBER"] },
+        "muted": { "type": "boolean" },
+        "urgentOnly": { "type": "boolean" },
+        "memberCount": { "type": "integer" },
+        "lastMessagePreview": { "type": "string" },
+        "unreadCount": { "type": "integer" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "userId", "groupName", "role", "muted", "urgentOnly", "memberCount", "unreadCount", "joinedAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "User notification item for messages, documents, announcements, warnings, and reminders.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "groupId": { "type": "string" },
+        "groupName": { "type": "string" },
+        "type": { "type": "string", "enum": ["MESSAGE", "DOCUMENT", "VIDEO", "AUDIO", "ANNOUNCEMENT", "JOIN_REQUEST", "ADMIN_WARNING", "REMINDER"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "read": { "type": "boolean" },
+        "urgent": { "type": "boolean" },
+        "referenceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "title", "body", "read", "urgent", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "User notification, quiet hours, privacy, media compression, language, and theme preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "notificationsEnabled": { "type": "boolean" },
+        "quietHoursEnabled": { "type": "boolean" },
+        "quietStartHour": { "type": "integer" },
+        "quietEndHour": { "type": "integer" },
+        "importantAnnouncementsOnly": { "type": "boolean" },
+        "readReceiptsEnabled": { "type": "boolean" },
+        "autoDownloadMedia": { "type": "boolean" },
+        "compressMediaOnUpload": { "type": "boolean" },
+        "language": { "type": "string", "enum": ["en", "hi"] },
+        "themeMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "notificationsEnabled", "quietHoursEnabled", "quietStartHour", "quietEndHour", "importantAnnouncementsOnly", "readReceiptsEnabled", "language", "themeMode", "updatedAt"]
+    },
+    "SocialGroup": {
+      "title": "SocialGroup",
+      "description": "Scalable social communication group supporting up to 20,000 members via member subcollections and aggregate counters.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "rulesText": { "type": "string" },
+        "category": { "type": "string" },
+        "iconUrl": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "inviteEnabled": { "type": "boolean" },
+        "inviteExpiresAt": { "type": "string", "format": "date-time" },
+        "approvalRequired": { "type": "boolean" },
+        "postingMode": { "type": "string", "enum": ["ALL_MEMBERS", "ADMINS_ONLY", "MODERATORS_AND_ADMINS"] },
+        "allowReplies": { "type": "boolean" },
+        "allowDownloads": { "type": "boolean" },
+        "memberCount": { "type": "integer" },
+        "maxMembers": { "type": "integer" },
+        "messageCount": { "type": "integer" },
+        "announcementCount": { "type": "integer" },
+        "documentCount": { "type": "integer" },
+        "mediaCount": { "type": "integer" },
+        "pinnedMessageId": { "type": "string" },
+        "pinnedMessageText": { "type": "string" },
+        "lastMessageText": { "type": "string" },
+        "lastMessageSender": { "type": "string" },
+        "lastMessageType": { "type": "string" },
+        "discoverable": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerId", "ownerName", "inviteCode", "inviteEnabled", "approvalRequired", "postingMode", "allowReplies", "allowDownloads", "memberCount", "maxMembers", "messageCount", "announcementCount", "documentCount", "mediaCount", "discoverable", "status", "createdAt", "updatedAt"]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Paginated member record in a group subcollection for 20,000-member scalability.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "phoneMasked": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN", "MODERATOR", "MEMBER"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "PENDING", "BLOCKED", "REMOVED"] },
+        "muted": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "userId", "displayName", "role", "status", "muted", "joinedAt", "updatedAt"]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Group message, announcement, document, image, video, or audio item with scalable aggregate read-receipt counters.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["OWNER", "ADMIN", "MODERATOR", "MEMBER"] },
+        "contentType": { "type": "string", "enum": ["TEXT", "ANNOUNCEMENT", "DOCUMENT", "IMAGE", "VIDEO", "AUDIO"] },
+        "text": { "type": "string" },
+        "formattedStyle": { "type": "string", "enum": ["NORMAL", "BOLD", "URGENT", "PINNED"] },
+        "replyToMessageId": { "type": "string" },
+        "replyToSenderName": { "type": "string" },
+        "replyToSnippet": { "type": "string" },
+        "forwardedFromGroup": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "attachmentMimeType": { "type": "string" },
+        "attachmentSizeBytes": { "type": "integer" },
+        "attachmentUrl": { "type": "string" },
+        "attachmentLocalPath": { "type": "string" },
+        "previewBase64": { "type": "string" },
+        "mediaDurationSec": { "type": "integer" },
+        "pinned": { "type": "boolean" },
+        "urgent": { "type": "boolean" },
+        "scheduledFor": { "type": "string", "format": "date-time" },
+        "deliveredCount": { "type": "integer" },
+        "readCount": { "type": "integer" },
+        "downloadCount": { "type": "integer" },
+        "watchedCount": { "type": "integer" },
+        "completedWatchCount": { "type": "integer" },
+        "listenedCount": { "type": "integer" },
+        "completedListenCount": { "type": "integer" },
+        "totalMembersSnapshot": { "type": "integer" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "senderId", "senderName", "senderRole", "contentType", "text", "formattedStyle", "pinned", "urgent", "deliveredCount", "readCount", "downloadCount", "watchedCount", "completedWatchCount", "listenedCount", "completedListenCount", "totalMembersSnapshot", "deleted", "createdAt", "updatedAt"]
+    },
+    "MessageReceipt": {
+      "title": "MessageReceipt",
+      "description": "Individual member read, document view/download, video watch, or audio listen confirmation.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "status": { "type": "string", "enum": ["DELIVERED", "READ", "VIEWED", "WATCHING", "COMPLETED_WATCH", "LISTENING", "COMPLETED_LISTEN"] },
+        "deliveredAt": { "type": "string", "format": "date-time" },
+        "readAt": { "type": "string", "format": "date-time" },
+        "openedAt": { "type": "string", "format": "date-time" },
+        "downloaded": { "type": "boolean" },
+        "downloadedAt": { "type": "string", "format": "date-time" },
+        "progressPercent": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "messageId", "userId", "userName", "status", "downloaded", "progressPercent", "completed", "updatedAt"]
+    },
+    "ContentReport": {
+      "title": "ContentReport",
+      "description": "Abuse or spam report submitted by a member for admin moderation.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "groupId": { "type": "string" },
+        "groupName": { "type": "string" },
+        "messageId": { "type": "string" },
+        "reportedUserId": { "type": "string" },
+        "reportedUserName": { "type": "string" },
+        "reason": { "type": "string", "enum": ["SPAM", "HARASSMENT", "MISINFORMATION", "INAPPROPRIATE_CONTENT", "OTHER"] },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWED", "RESOLVED", "DISMISSED"] },
+        "resolutionNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "reporterName", "groupId", "groupName", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted platform-level RBAC assignment for Super Admin and Admin users.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN"] },
+        "grantedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "grantedBy", "createdAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Platform-wide upload limits, max group capacity, notification batching, and live app auto-update release controls.",
+      "type": "object",
+      "properties": {
+        "maxFileSizeMb": { "type": "integer" },
+        "maxGroupMembers": { "type": "integer" },
+        "notificationBatchWindowSec": { "type": "integer" },
+        "allowPublicGroupCreation": { "type": "boolean" },
+        "latestVersionCode": { "type": "integer" },
+        "latestVersionName": { "type": "string" },
+        "updateTitle": { "type": "string" },
+        "updateNotes": { "type": "string" },
+        "updateUrl": { "type": "string" },
+        "forceUpdate": { "type": "boolean" },
+        "autoUpdateEnabled": { "type": "boolean" },
+        "updatePublishedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["maxFileSizeMb", "maxGroupMembers", "notificationBatchWindowSec", "allowPublicGroupCreation", "updatedBy", "updatedAt"]
+    },
+    "AppInstall": {
+      "title": "AppInstall",
+      "description": "Per-user software installation and update download tracking record for Admin Dashboard analytics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "appVersionCode": { "type": "integer" },
+        "appVersionName": { "type": "string" },
+        "deviceModel": { "type": "string" },
+        "downloadCount": { "type": "integer" },
+        "installedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "appVersionCode", "appVersionName", "downloadCount", "installedAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles with PII restricted to owner and platform admin."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Non-PII directory profiles for member lookup."
+    },
+    "/users/{userId}/memberships/{groupId}": {
+      "schema": { "$ref": "#/entities/UserMembership" },
+      "description": "User-scoped list of joined groups."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "User notification inbox."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "User notification, privacy, language, and theme preferences."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/SocialGroup" },
+      "description": "Social groups supporting up to 20,000 members."
+    },
+    "/groups/{groupId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/GroupMember" },
+      "description": "Paginated group membership records."
+    },
+    "/groups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/GroupMessage" },
+      "description": "Group messages, announcements, and shared media/documents."
+    },
+    "/groups/{groupId}/messages/{messageId}/receipts/{userId}": {
+      "schema": { "$ref": "#/entities/MessageReceipt" },
+      "description": "Paginated per-member read, view, watch, listen, and download receipts."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ContentReport" },
+      "description": "Moderation reports for spam and abusive content."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Platform administrator role documents."
+    },
+    "/platform_config/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Global platform configuration limits and live app auto-update metadata managed by admins."
+    },
+    "/app_installs/{userId}": {
+      "schema": { "$ref": "#/entities/AppInstall" },
+      "description": "Software installation and update download tracking records readable by admins."
+    }
+  }
+}

@@ -1,0 +1,1734 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  addDoc,
+  writeBatch,
+  query,
+  orderBy,
+  limit,
+  onSnapshot,
+  serverTimestamp,
+  increment
+} from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import { CHATMI_CONFIG, isFirebaseWebConfigured } from "./firebase-config.js";
+
+/* ===================== LOCALIZED STRINGS (EN / HI) ===================== */
+const STRINGS = {
+  en: {
+    appName: "ChatMI",
+    subtitle: "My Social Group • chatmi.in",
+    heroTitle: "Connect up to 20,000 members seamlessly",
+    tabSignIn: "Sign In",
+    tabSignUp: "Create Account",
+    tabForgot: "Forgot Password",
+    navHome: "Home",
+    navGroups: "Groups",
+    navMessages: "Messages",
+    navVideoCall: "Video Call",
+    navProfile: "Profile",
+    tools: "Tools",
+    myGroups: "My Groups",
+    invitations: "Group Invitations",
+    videoTitle: "HD Video Calling",
+    videoSub: "1080p Group & Direct Video Calls"
+  },
+  hi: {
+    appName: "चैटमी (ChatMI)",
+    subtitle: "माई सोशल ग्रुप • chatmi.in",
+    heroTitle: "20,000 सदस्यों तक सुरक्षित ग्रुप संवाद",
+    tabSignIn: "साइन इन",
+    tabSignUp: "नया खाता बनाएँ",
+    tabForgot: "पासवर्ड भूल गए",
+    navHome: "होम",
+    navGroups: "ग्रुप",
+    navMessages: "संदेश",
+    navVideoCall: "वीडियो कॉल",
+    navProfile: "प्रोफ़ाइल",
+    tools: "मेनू",
+    myGroups: "मेरे ग्रुप",
+    invitations: "ग्रुप निमंत्रण",
+    videoTitle: "HD वीडियो कॉलिंग",
+    videoSub: "1080p ग्रुप और प्राइवेट वीडियो कॉल"
+  }
+};
+
+/* ===================== APP STATE ===================== */
+const state = {
+  lang: localStorage.getItem("chatmi_lang") || "en",
+  theme: localStorage.getItem("chatmi_theme") || "light",
+  wallpaper: localStorage.getItem("chatmi_wallpaper") || "default",
+  user: null,
+  profile: null,
+  platformConfig: {},
+  memberships: [],
+  invitations: [],
+  notifications: [],
+  directory: [],
+  activeTab: "messages", // Default post-login landing on Messages
+  msgFilter: "unread",
+  videoFilter: "all",
+  activeGroupId: null,
+  activeGroup: null,
+  activeMessages: [],
+  activeChatTab: "unread",
+  replyTarget: null,
+  selectedDetailMessage: null,
+  unsubs: [],
+  chatUnsubs: [],
+  pendingSignUp: null,
+  videoStream: null,
+  videoTimer: null,
+  videoSeconds: 0,
+  videoFullHd: true,
+  videoMicMuted: false,
+  videoCamOff: false,
+  videoRoomUrl: ""
+};
+
+/* ===================== SAFE DOM HELPERS ===================== */
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs = {}, children = []) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v;
+    else if (k === "text") node.textContent = v;
+    else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v);
+  }
+  for (const child of children) {
+    if (typeof child === "string") node.appendChild(document.createTextNode(child));
+    else if (child) node.appendChild(child);
+  }
+  return node;
+};
+
+let toastTimer = null;
+function showToast(message) {
+  const t = $("toast");
+  t.textContent = message;
+  t.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add("hidden"), 3000);
+}
+
+function getInitials(name = "CM") {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "CM";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+function formatTime(ts) {
+  if (!ts) return "";
+  const d = typeof ts.toDate === "function" ? ts.toDate() : new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatFullTime(ts) {
+  if (!ts) return "";
+  const d = typeof ts.toDate === "function" ? ts.toDate() : new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+/* ===================== IDENTIFIER & SALTED 6-DIGIT PIN STORE ===================== */
+function resolveAuthIdentifier(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return null;
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+    const email = trimmed.toLowerCase();
+    return {
+      key: email,
+      isPhone: false,
+      phone: "",
+      defaultName: email.split("@")[0] || "ChatMI Member"
+    };
+  }
+  if (/[a-zA-Z]/.test(trimmed)) return null;
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length < 10 || digits.length > 15) return null;
+  let canonical = digits;
+  if (digits.length === 10) canonical = `91${digits}`;
+  else if (digits.length === 11 && digits.startsWith("0")) canonical = `91${digits.slice(1)}`;
+  const local10 = canonical.startsWith("91") && canonical.length === 12 ? canonical.slice(2) : canonical;
+  return {
+    key: `phone:${canonical}`,
+    isPhone: true,
+    phone: local10,
+    defaultName: `Member ${local10.slice(-4)}`
+  };
+}
+
+function isValidSixDigitPin(pin) {
+  return /^\d{6}$/.test(String(pin || ""));
+}
+
+async function sha256Hex(text) {
+  const data = new TextEncoder().encode(text);
+  const buf = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function getPinVault() {
+  try { return JSON.parse(localStorage.getItem("chatmi_pin_vault_v1") || "{}"); }
+  catch { return {}; }
+}
+
+async function savePinAccount(normalizedKey, pin, googleEmail) {
+  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  const salt = Array.from(saltBytes).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const hash = await sha256Hex(`${salt}:${normalizedKey}:${pin}`);
+  const vault = getPinVault();
+  const keyId = await sha256Hex(normalizedKey.toLowerCase());
+  vault[keyId] = { salt, hash, email: (googleEmail || "").toLowerCase() };
+  localStorage.setItem("chatmi_pin_vault_v1", JSON.stringify(vault));
+}
+
+async function hasPinAccount(normalizedKey) {
+  const vault = getPinVault();
+  const keyId = await sha256Hex(normalizedKey.toLowerCase());
+  return Boolean(vault[keyId]);
+}
+
+async function verifyPinAccount(normalizedKey, pin) {
+  const vault = getPinVault();
+  const keyId = await sha256Hex(normalizedKey.toLowerCase());
+  const rec = vault[keyId];
+  if (!rec) return false;
+  const candidate = await sha256Hex(`${rec.salt}:${normalizedKey}:${pin}`);
+  return candidate === rec.hash;
+}
+
+/* ===================== LOCAL READ TRACKER ===================== */
+function getReadSet(groupId) {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(`chatmi_read_${groupId}`) || "[]"));
+  } catch { return new Set(); }
+}
+
+function markLocalMessageRead(groupId, msgId) {
+  const set = getReadSet(groupId);
+  set.add(msgId);
+  localStorage.setItem(`chatmi_read_${groupId}`, JSON.stringify(Array.from(set).slice(-300)));
+}
+
+/* ===================== FIREBASE INITIALIZATION ===================== */
+let auth = null;
+let db = null;
+const googleProvider = new GoogleAuthProvider();
+
+if (isFirebaseWebConfigured()) {
+  const app = initializeApp(CHATMI_CONFIG.firebase);
+  auth = getAuth(app);
+  db = getFirestore(app, CHATMI_CONFIG.firestoreDatabaseId);
+} else {
+  $("config-banner").classList.remove("hidden");
+}
+
+function requireFirebaseConfigured(statusEl) {
+  if (auth && db) return true;
+  setBanner(
+    statusEl,
+    "error",
+    state.lang === "hi"
+      ? "कृपया पहले firebase-config.js में अपना Firebase Web apiKey और appId जोड़ें।"
+      : "Please add your Firebase Web apiKey and appId in firebase-config.js before signing in."
+  );
+  return false;
+}
+
+function setBanner(node, type, message) {
+  if (!message) {
+    node.classList.add("hidden");
+    node.textContent = "";
+    return;
+  }
+  node.className = `status-banner ${type}`;
+  node.textContent = message;
+}
+
+/* ===================== THEME & LANGUAGE ===================== */
+function applyTheme(theme) {
+  state.theme = theme === "dark" ? "dark" : "light";
+  document.body.dataset.theme = state.theme;
+  localStorage.setItem("chatmi_theme", state.theme);
+  document.querySelectorAll(".theme-choice").forEach((b) => {
+    b.classList.toggle("active", b.dataset.themeChoice === state.theme);
+  });
+}
+
+function applyWallpaper(wall) {
+  state.wallpaper = wall || "default";
+  localStorage.setItem("chatmi_wallpaper", state.wallpaper);
+  $("chat-messages-stream").dataset.wallpaper = state.wallpaper;
+  document.querySelectorAll(".wall-choice").forEach((b) => {
+    b.classList.toggle("active", b.dataset.wall === state.wallpaper);
+  });
+}
+
+function applyLanguage(lang) {
+  state.lang = lang === "hi" ? "hi" : "en";
+  localStorage.setItem("chatmi_lang", state.lang);
+  const s = STRINGS[state.lang];
+  $("auth-app-name").textContent = s.appName;
+  $("auth-subtitle").textContent = s.subtitle;
+  $("auth-hero-title").textContent = s.heroTitle;
+  $("tab-label-signin").textContent = s.tabSignIn;
+  $("tab-label-signup").textContent = s.tabSignUp;
+  $("tab-label-forgot").textContent = s.tabForgot;
+
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    const key = node.dataset.i18n;
+    if (s[key]) node.textContent = s[key];
+  });
+  document.querySelectorAll("[data-lang]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.lang === state.lang);
+  });
+  document.querySelectorAll(".app-lang-choice").forEach((b) => {
+    b.classList.toggle("active", b.dataset.appLang === state.lang);
+  });
+}
+
+/* ===================== AUTH FLOWS ===================== */
+async function performGooglePopup() {
+  const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
+}
+
+async function ensureUserBootstrap(firebaseUser) {
+  const uid = firebaseUser.uid;
+  const userRef = doc(db, "users", uid);
+  const pubRef = doc(db, "public_profiles", uid);
+  const existing = await getDoc(userRef);
+  const pending = state.pendingSignUp;
+  state.pendingSignUp = null;
+
+  const email = firebaseUser.email || "";
+  const isBootAdmin = CHATMI_CONFIG.bootstrappedAdminEmails.includes(email.toLowerCase());
+  const role = isBootAdmin ? "SUPER_ADMIN" : "MEMBER";
+  const displayName = (pending?.displayName || firebaseUser.displayName || email.split("@")[0] || "ChatMI Member").slice(0, 80);
+  const phoneNumber = (pending?.phone || "").replace(/\D/g, "").slice(0, 15);
+  const maskedPhone = phoneNumber.length >= 4 ? `+91 ${phoneNumber}` : "";
+
+  const batch = writeBatch(db);
+  if (!existing.exists()) {
+    batch.set(userRef, {
+      userId: uid,
+      displayName,
+      email,
+      countryCode: "+91",
+      phoneNumber,
+      about: "Hey there! I am using ChatMI.",
+      photoUrl: (firebaseUser.photoURL || "").slice(0, 900),
+      role,
+      accountStatus: "ACTIVE",
+      language: state.lang,
+      themeMode: state.theme.toUpperCase(),
+      readReceiptsEnabled: true,
+      showPhoneToMembers: true,
+      blockedUserIds: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  } else if (pending?.phone) {
+    batch.update(userRef, { phoneNumber, updatedAt: serverTimestamp() });
+  }
+
+  const existingPub = await getDoc(pubRef);
+  if (!existingPub.exists()) {
+    batch.set(pubRef, {
+      userId: uid,
+      displayName,
+      about: "Hey there! I am using ChatMI.",
+      photoUrl: (firebaseUser.photoURL || "").slice(0, 900),
+      phoneMasked: maskedPhone,
+      role,
+      accountStatus: "ACTIVE",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  }
+  await batch.commit();
+}
+
+/* ===================== REALTIME FIRESTORE LISTENERS ===================== */
+function clearSubscriptions() {
+  state.unsubs.forEach((u) => { try { u(); } catch {} });
+  state.unsubs = [];
+  clearChatSubscriptions();
+}
+
+function clearChatSubscriptions() {
+  state.chatUnsubs.forEach((u) => { try { u(); } catch {} });
+  state.chatUnsubs = [];
+}
+
+function startUserSubscriptions(uid) {
+  clearSubscriptions();
+
+  // 1. User Profile
+  state.unsubs.push(
+    onSnapshot(doc(db, "users", uid), (snap) => {
+      if (snap.exists()) {
+        state.profile = { id: snap.id, ...snap.data() };
+        renderProfile();
+        renderHome();
+      }
+    })
+  );
+
+  // 2. Platform Config (Android APK download URL & updates)
+  state.unsubs.push(
+    onSnapshot(doc(db, "platform_config", "global"), (snap) => {
+      state.platformConfig = snap.exists() ? snap.data() : {};
+      renderAndroidDownloadBanner();
+    }, () => {})
+  );
+
+  // 3. Memberships (Joined Groups)
+  state.unsubs.push(
+    onSnapshot(
+      query(collection(db, "users", uid, "memberships"), orderBy("updatedAt", "desc")),
+      (snap) => {
+        state.memberships = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        renderHome();
+        renderGroups();
+        renderMessagesList();
+        renderVideoHub();
+      },
+      () => {
+        // Fallback without orderBy if index or timestamp is pending
+        state.unsubs.push(
+          onSnapshot(collection(db, "users", uid, "memberships"), (s2) => {
+            state.memberships = s2.docs.map((d) => ({ id: d.id, ...d.data() }));
+            renderHome();
+            renderGroups();
+            renderMessagesList();
+            renderVideoHub();
+          })
+        );
+      }
+    )
+  );
+
+  // 4. Pending Group Invitations
+  state.unsubs.push(
+    onSnapshot(collection(db, "users", uid, "invitations"), (snap) => {
+      state.invitations = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((inv) => inv.status === "PENDING");
+      renderHome();
+    }, () => {})
+  );
+
+  // 5. Notifications / Alerts
+  state.unsubs.push(
+    onSnapshot(
+      query(collection(db, "users", uid, "notifications"), limit(50)),
+      (snap) => {
+        state.notifications = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      },
+      () => {}
+    )
+  );
+
+  // 6. Public Directory (Members for Contacts / Video Call / Bulk)
+  state.unsubs.push(
+    onSnapshot(
+      query(collection(db, "public_profiles"), limit(200)),
+      (snap) => {
+        state.directory = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((p) => (p.userId || p.id) !== uid && p.accountStatus !== "SUSPENDED");
+        renderVideoHub();
+      },
+      () => {}
+    )
+  );
+}
+
+/* ===================== RENDERERS ===================== */
+function renderAndroidDownloadBanner() {
+  const url = state.platformConfig.updateUrl || CHATMI_CONFIG.androidApkDownloadUrl || "";
+  const targets = [
+    [$("android-download-banner"), $("android-download-link")],
+    [$("auth-android-download-banner"), $("auth-android-download-link")]
+  ];
+  targets.forEach(([banner, link]) => {
+    if (!banner || !link) return;
+    if (url && url.startsWith("https://")) {
+      link.href = url;
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
+    }
+  });
+}
+
+function updateUnreadBadges() {
+  const totalUnread = state.memberships.reduce((acc, m) => acc + Number(m.unreadCount || 0), 0);
+  [$("rail-badge-home"), $("bottom-badge-home")].forEach((b) => {
+    if (totalUnread > 0) {
+      b.textContent = totalUnread > 99 ? "99+" : String(totalUnread);
+      b.classList.remove("hidden");
+    } else {
+      b.classList.add("hidden");
+    }
+  });
+}
+
+function buildGroupCard(m) {
+  const unread = Number(m.unreadCount || 0);
+  const topRow = el("div", { class: "group-row-top" }, [
+    el("strong", { text: m.groupName || "Group" }),
+    el("span", { class: "muted-xs", text: formatTime(m.updatedAt || m.joinedAt) })
+  ]);
+  const previewRow = el("div", { class: "row-between" }, [
+    el("span", {
+      class: "group-row-preview",
+      text: m.lastMessagePreview || m.groupDescription || "Tap to open chat"
+    }),
+    unread > 0 ? el("span", { class: "unread-pill", text: unread > 99 ? "99+" : String(unread) }) : null
+  ]);
+  const metaRow = el("div", { class: "row-gap-xs" }, [
+    el("span", { class: "pill", text: m.role || "MEMBER" }),
+    el("span", { class: "muted-xs", text: `${m.memberCount || 1} members` })
+  ]);
+
+  return el(
+    "div",
+    {
+      class: `group-row${unread > 0 ? " has-unread" : ""}`,
+      onclick: () => openGroupChat(m.groupId || m.id)
+    },
+    [
+      el("div", { class: "avatar", text: getInitials(m.groupName) }),
+      el("div", { class: "group-row-body" }, [topRow, previewRow, metaRow])
+    ]
+  );
+}
+
+function renderHome() {
+  updateUnreadBadges();
+  const name = state.profile?.displayName || state.user?.displayName || "Member";
+  $("home-greeting").textContent = state.lang === "hi" ? `नमस्ते, ${name}` : `Namaste, ${name}`;
+
+  // Compact single-line unread rows directly below header (NO Unread/All tab buttons!)
+  const unreadGroups = state.memberships.filter((m) => Number(m.unreadCount || 0) > 0);
+  const unreadBox = $("home-unread-list");
+  unreadBox.replaceChildren();
+  if (unreadGroups.length > 0) {
+    unreadBox.classList.remove("hidden");
+    unreadGroups.forEach((m) => {
+      const row = el(
+        "div",
+        { class: "unread-row", onclick: () => openGroupChat(m.groupId || m.id) },
+        [
+          el("span", { class: "unread-dot" }),
+          el("span", {
+            class: "unread-line",
+            text: `${m.groupName} • ${m.lastMessagePreview || "New message"}`
+          }),
+          el("span", { class: "muted-xs", text: formatTime(m.updatedAt) }),
+          el("span", { class: "unread-pill", text: String(m.unreadCount) })
+        ]
+      );
+      unreadBox.appendChild(row);
+    });
+  } else {
+    unreadBox.classList.add("hidden");
+  }
+
+  // Invitations
+  const invWrap = $("home-invitations-wrap");
+  const invList = $("home-invitations-list");
+  invList.replaceChildren();
+  if (state.invitations.length > 0) {
+    invWrap.classList.remove("hidden");
+    $("home-invitations-badge").textContent = `${state.invitations.length} Pending`;
+    state.invitations.forEach((inv) => {
+      const card = el("div", { class: "card-box stack-sm" }, [
+        el("strong", { text: inv.groupName || "Private Group" }),
+        el("p", { class: "muted-xs", text: `Invited by ${inv.invitedByName || "Admin"}` }),
+        el("div", { class: "row-gap" }, [
+          el("button", {
+            type: "button",
+            class: "btn-primary sm-btn flex-1",
+            text: "Accept & Join",
+            onclick: () => acceptInvitation(inv)
+          }),
+          el("button", {
+            type: "button",
+            class: "btn-outline sm-btn flex-1",
+            text: "Decline",
+            onclick: () => declineInvitation(inv)
+          })
+        ])
+      ]);
+      invList.appendChild(card);
+    });
+  } else {
+    invWrap.classList.add("hidden");
+  }
+
+  // My Groups
+  $("home-groups-badge").textContent = `${state.memberships.length} Joined`;
+  const list = $("home-groups-list");
+  list.replaceChildren();
+  if (state.memberships.length === 0) {
+    list.appendChild(el("div", {
+      class: "empty-card",
+      text: "No groups yet. Open Tools → Create Group or Join via Invite Code to get started."
+    }));
+  } else {
+    state.memberships.forEach((m) => list.appendChild(buildGroupCard(m)));
+  }
+}
+
+function renderGroups() {
+  const q = ($("groups-search-input").value || "").trim().toLowerCase();
+  const filtered = state.memberships.filter((m) =>
+    !q || (m.groupName || "").toLowerCase().includes(q) || (m.groupDescription || "").toLowerCase().includes(q)
+  );
+  const list = $("groups-list");
+  list.replaceChildren();
+  if (filtered.length === 0) {
+    list.appendChild(el("div", { class: "empty-card", text: "No matching groups found." }));
+  } else {
+    filtered.forEach((m) => list.appendChild(buildGroupCard(m)));
+  }
+}
+
+function renderMessagesList() {
+  const q = ($("msg-search-input").value || "").trim().toLowerCase();
+  const matches = state.memberships.filter((m) =>
+    !q || (m.groupName || "").toLowerCase().includes(q) || (m.lastMessagePreview || "").toLowerCase().includes(q)
+  );
+  const unread = matches.filter((m) => Number(m.unreadCount || 0) > 0);
+  const read = matches.filter((m) => Number(m.unreadCount || 0) === 0);
+
+  $("msg-unread-count").textContent = String(unread.length);
+  $("msg-read-count").textContent = String(read.length);
+
+  const visible = state.msgFilter === "unread" ? unread : read;
+  const list = $("messages-list");
+  list.replaceChildren();
+  if (visible.length === 0) {
+    list.appendChild(el("div", {
+      class: "empty-card",
+      text: state.msgFilter === "unread" ? "All caught up! No unread conversations." : "No read conversations yet."
+    }));
+  } else {
+    visible.forEach((m) => list.appendChild(buildGroupCard(m)));
+  }
+}
+
+function renderVideoHub() {
+  const q = ($("video-search-input").value || "").trim().toLowerCase();
+  const showGroups = state.videoFilter === "all" || state.videoFilter === "groups";
+  const showContacts = state.videoFilter === "all" || state.videoFilter === "contacts";
+  $("video-groups-section").classList.toggle("hidden", !showGroups);
+  $("video-contacts-section").classList.toggle("hidden", !showContacts);
+
+  const gList = $("video-groups-list");
+  gList.replaceChildren();
+  const groups = state.memberships.filter((m) => !q || (m.groupName || "").toLowerCase().includes(q));
+  if (groups.length === 0) {
+    gList.appendChild(el("div", { class: "empty-card", text: "No groups available for video calling yet." }));
+  } else {
+    groups.forEach((m) => {
+      const row = el("div", { class: "group-row" }, [
+        el("div", { class: "avatar", text: getInitials(m.groupName) }),
+        el("div", { class: "group-row-body" }, [
+          el("strong", { text: m.groupName || "Group" }),
+          el("span", { class: "muted-xs", text: `${m.memberCount || 1} members • Group HD Room` })
+        ]),
+        el("button", {
+          type: "button",
+          class: "call-circle-btn",
+          title: "Start Group Video Call",
+          text: "📹",
+          onclick: () => openHdVideoRoom(m.groupId || m.id, m.groupName || "Group Call")
+        })
+      ]);
+      gList.appendChild(row);
+    });
+  }
+
+  const cList = $("video-contacts-list");
+  cList.replaceChildren();
+  const contacts = state.directory.filter((c) => !q || (c.displayName || "").toLowerCase().includes(q));
+  if (contacts.length === 0) {
+    cList.appendChild(el("div", { class: "empty-card", text: "No ChatMI contacts found yet." }));
+  } else {
+    contacts.slice(0, 20).forEach((member) => {
+      const uid = member.userId || member.id;
+      const name = member.displayName || "ChatMI Member";
+      const row = el("div", { class: "group-row" }, [
+        el("div", { class: "avatar", text: getInitials(name) }),
+        el("div", { class: "group-row-body" }, [
+          el("strong", { text: name }),
+          el("span", { class: "muted-xs", text: member.about || member.phoneMasked || "1-to-1 HD Video Call" })
+        ]),
+        el("button", {
+          type: "button",
+          class: "call-circle-btn",
+          title: `Video call ${name}`,
+          text: "📹",
+          onclick: () => startDirectChatAndCall(member)
+        })
+      ]);
+      cList.appendChild(row);
+    });
+  }
+}
+
+function renderProfile() {
+  const p = state.profile;
+  if (!p) return;
+  const isAdmin = p.role === "ADMIN" || p.role === "SUPER_ADMIN" ||
+    CHATMI_CONFIG.bootstrappedAdminEmails.includes((p.email || "").toLowerCase());
+  $("profile-admin-btn").classList.toggle("hidden", !isAdmin);
+  $("profile-role-badge").textContent = p.role || "MEMBER";
+  $("profile-avatar").textContent = getInitials(p.displayName);
+  $("profile-email-display").textContent = p.email || state.user?.email || "";
+  $("profile-name").value = p.displayName || "";
+  $("profile-country").value = p.countryCode || "+91";
+  $("profile-phone").value = p.phoneNumber || "";
+  $("profile-about").value = p.about || "";
+  $("profile-show-phone").checked = p.showPhoneToMembers !== false;
+}
+
+/* ===================== GROUP CHAT & FULL-SCREEN MESSAGE DETAILS ===================== */
+function openGroupChat(groupId) {
+  clearChatSubscriptions();
+  state.activeGroupId = groupId;
+  state.replyTarget = null;
+  updateReplyBanner();
+
+  const pane = $("chat-pane");
+  pane.classList.remove("empty-state-pane");
+  pane.classList.add("mobile-open");
+  $("chat-empty-placeholder").classList.add("hidden");
+  $("chat-active-shell").classList.remove("hidden");
+
+  const mem = state.memberships.find((m) => (m.groupId || m.id) === groupId);
+  $("chat-group-name").textContent = mem?.groupName || "Group Chat";
+  $("chat-avatar").textContent = getInitials(mem?.groupName || "GR");
+  $("chat-group-meta").textContent = `${mem?.memberCount || 1} members`;
+
+  // Subscribe to group doc
+  state.chatUnsubs.push(
+    onSnapshot(doc(db, "groups", groupId), (snap) => {
+      if (snap.exists()) {
+        state.activeGroup = { id: snap.id, ...snap.data() };
+        $("chat-group-name").textContent = state.activeGroup.name || "Group";
+        $("chat-group-meta").textContent = `${state.activeGroup.memberCount || 1} members • Code: ${state.activeGroup.inviteCode || "Private"}`;
+      }
+    }, () => {})
+  );
+
+  // Subscribe to messages
+  state.chatUnsubs.push(
+    onSnapshot(
+      query(collection(db, "groups", groupId, "messages"), orderBy("createdAt", "asc"), limit(150)),
+      (snap) => {
+        state.activeMessages = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((m) => !m.deleted);
+        renderChatMessages();
+      },
+      (err) => showToast(err.message || "Unable to load messages")
+    )
+  );
+
+  // Reset unread badge on membership
+  if (state.user && mem && Number(mem.unreadCount || 0) > 0) {
+    updateDoc(doc(db, "users", state.user.uid, "memberships", groupId), { unreadCount: 0 }).catch(() => {});
+  }
+}
+
+function renderChatMessages() {
+  const stream = $("chat-messages-stream");
+  stream.replaceChildren();
+  const readSet = getReadSet(state.activeGroupId);
+  const myUid = state.user?.uid;
+
+  const list = state.activeMessages.filter((msg) => {
+    const isRead = msg.senderId === myUid || readSet.has(msg.id);
+    return state.activeChatTab === "unread" ? !isRead : isRead;
+  });
+
+  if (list.length === 0) {
+    stream.appendChild(el("div", {
+      class: "empty-card",
+      text: state.activeChatTab === "unread"
+        ? "No unread messages in this group. Switch to Read tab to view history."
+        : "No messages yet. Write a message below to start the conversation."
+    }));
+    return;
+  }
+
+  list.forEach((msg) => {
+    const mine = msg.senderId === myUid;
+    const isAnnouncement = msg.contentType === "ANNOUNCEMENT";
+    const children = [];
+    if (!mine) {
+      children.push(el("span", {
+        class: "msg-sender",
+        text: `${msg.senderName || "Member"}${isAnnouncement ? " • Announcement" : ""}`
+      }));
+    }
+    if (msg.replyToPreview) {
+      children.push(el("div", { class: "msg-reply-ref", text: `↩ ${msg.replyToPreview}` }));
+    }
+    children.push(el("div", { class: "msg-text", text: msg.text || msg.attachmentName || "(Media)" }));
+    children.push(el("span", { class: "msg-meta", text: `${formatTime(msg.createdAt)} • ✓✓ ${msg.readCount || 1}` }));
+
+    const bubble = el(
+      "article",
+      {
+        class: `msg-bubble${mine ? " mine" : ""}${isAnnouncement ? " announcement" : ""}`,
+        onclick: () => openFullScreenMessageDetails(msg)
+      },
+      children
+    );
+    stream.appendChild(bubble);
+  });
+  stream.scrollTop = stream.scrollHeight;
+}
+
+async function openFullScreenMessageDetails(msg) {
+  state.selectedDetailMessage = msg;
+  if (state.activeGroupId) {
+    markLocalMessageRead(state.activeGroupId, msg.id);
+    recordFirestoreReadReceipt(state.activeGroupId, msg.id);
+  }
+  $("detail-avatar").textContent = getInitials(msg.senderName || "U");
+  $("detail-sender-name").textContent = msg.senderName || "Member";
+  $("detail-timestamp").textContent = formatFullTime(msg.createdAt);
+  $("detail-role-pill").textContent = msg.senderRole || "MEMBER";
+  $("detail-text").textContent = msg.text || msg.attachmentName || "";
+  $("detail-receipts-panel").classList.add("hidden");
+  $("msg-detail-overlay").classList.remove("hidden");
+  renderChatMessages();
+}
+
+async function recordFirestoreReadReceipt(groupId, messageId) {
+  if (!state.user || !db) return;
+  try {
+    const receiptRef = doc(db, "groups", groupId, "messages", messageId, "receipts", state.user.uid);
+    const snap = await getDoc(receiptRef);
+    if (!snap.exists()) {
+      await setDoc(receiptRef, {
+        userId: state.user.uid,
+        displayName: state.profile?.displayName || state.user.displayName || "Member",
+        readAt: serverTimestamp()
+      });
+    }
+  } catch { /* ignore if rules disallow */ }
+}
+
+function updateReplyBanner() {
+  const banner = $("reply-banner");
+  if (!state.replyTarget) {
+    banner.classList.add("hidden");
+    return;
+  }
+  $("reply-banner-sender").textContent = `Replying to ${state.replyTarget.senderName || "Member"}`;
+  $("reply-banner-text").textContent = (state.replyTarget.text || "").slice(0, 80);
+  banner.classList.remove("hidden");
+}
+
+async function sendCurrentChatMessage(text, isAnnouncement) {
+  if (!state.activeGroupId || !state.user) return;
+  const clean = text.trim();
+  if (!clean) return;
+  const mem = state.memberships.find((m) => (m.groupId || m.id) === state.activeGroupId);
+  const senderName = state.profile?.displayName || state.user.displayName || "Member";
+
+  try {
+    const msgRef = await addDoc(collection(db, "groups", state.activeGroupId, "messages"), {
+      groupId: state.activeGroupId,
+      senderId: state.user.uid,
+      senderName,
+      senderRole: mem?.role || "MEMBER",
+      contentType: isAnnouncement ? "ANNOUNCEMENT" : "TEXT",
+      text: clean.slice(0, 4000),
+      replyToMessageId: state.replyTarget?.id || "",
+      replyToPreview: state.replyTarget ? `${state.replyTarget.senderName}: ${(state.replyTarget.text || "").slice(0, 60)}` : "",
+      readCount: 1,
+      deleted: false,
+      createdAt: serverTimestamp()
+    });
+    markLocalMessageRead(state.activeGroupId, msgRef.id);
+    await updateDoc(doc(db, "users", state.user.uid, "memberships", state.activeGroupId), {
+      lastMessagePreview: clean.slice(0, 120),
+      updatedAt: serverTimestamp()
+    }).catch(() => {});
+    state.replyTarget = null;
+    updateReplyBanner();
+    state.activeChatTab = "read";
+    document.querySelectorAll("[data-chat-tab]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.chatTab === "read");
+    });
+    renderChatMessages();
+  } catch (err) {
+    showToast(err.message || "Could not send message");
+  }
+}
+
+/* ===================== GROUP ACTIONS (CREATE, INVITE, DIRECT CHAT) ===================== */
+function generateInviteCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  const arr = crypto.getRandomValues(new Uint8Array(8));
+  for (let i = 0; i < 8; i++) code += chars[arr[i] % chars.length];
+  return code;
+}
+
+async function createNewGroup(name, description, rules, maxMembers) {
+  const uid = state.user.uid;
+  const displayName = state.profile?.displayName || state.user.displayName || "Owner";
+  const groupRef = doc(collection(db, "groups"));
+  const groupId = groupRef.id;
+  const inviteCode = generateInviteCode();
+  const batch = writeBatch(db);
+
+  batch.set(groupRef, {
+    name: name.trim().slice(0, 80),
+    description: description.trim().slice(0, 400),
+    rules: rules.trim().slice(0, 600),
+    category: "Community",
+    ownerId: uid,
+    ownerName: displayName,
+    inviteCode,
+    inviteEnabled: true,
+    postingMode: "ALL_MEMBERS",
+    approvalRequired: false,
+    discoverable: false,
+    maxMembers: Math.min(20000, Math.max(10, Number(maxMembers) || 20000)),
+    memberCount: 1,
+    status: "ACTIVE",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+
+  batch.set(doc(db, "groups", groupId, "members", uid), {
+    userId: uid,
+    displayName,
+    role: "OWNER",
+    status: "ACTIVE",
+    joinedAt: serverTimestamp()
+  });
+
+  batch.set(doc(db, "users", uid, "memberships", groupId), {
+    groupId,
+    userId: uid,
+    groupName: name.trim().slice(0, 80),
+    groupDescription: description.trim().slice(0, 400),
+    role: "OWNER",
+    memberCount: 1,
+    unreadCount: 0,
+    lastMessagePreview: "Group created",
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+
+  batch.set(doc(db, "invite_codes", inviteCode), {
+    code: inviteCode,
+    groupId,
+    groupName: name.trim().slice(0, 80),
+    groupDescription: description.trim().slice(0, 400),
+    ownerId: uid,
+    enabled: true,
+    approvalRequired: false,
+    updatedAt: serverTimestamp()
+  });
+
+  await batch.commit();
+  closeModal();
+  showToast(`Group created! Invite code: ${inviteCode}`);
+  openGroupChat(groupId);
+}
+
+async function joinGroupByInviteCode(rawInput) {
+  const cleanCode = rawInput.trim().replace(/^.*\/join\//i, "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  if (cleanCode.length < 4) {
+    showToast("Please enter a valid invite code");
+    return;
+  }
+  const snap = await getDoc(doc(db, "invite_codes", cleanCode));
+  if (!snap.exists() || snap.data().enabled === false) {
+    showToast("Invalid or disabled invite code");
+    return;
+  }
+  const rec = snap.data();
+  const uid = state.user.uid;
+  const displayName = state.profile?.displayName || state.user.displayName || "Member";
+  const batch = writeBatch(db);
+  batch.set(doc(db, "groups", rec.groupId, "members", uid), {
+    userId: uid,
+    displayName,
+    role: "MEMBER",
+    status: "ACTIVE",
+    joinedAt: serverTimestamp()
+  });
+  batch.set(doc(db, "users", uid, "memberships", rec.groupId), {
+    groupId: rec.groupId,
+    userId: uid,
+    groupName: rec.groupName || "Group",
+    groupDescription: rec.groupDescription || "",
+    role: "MEMBER",
+    memberCount: 1,
+    unreadCount: 0,
+    lastMessagePreview: "Joined via invite code",
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+  batch.update(doc(db, "groups", rec.groupId), { memberCount: increment(1), updatedAt: serverTimestamp() });
+  await batch.commit();
+  closeModal();
+  showToast(`Joined ${rec.groupName}!`);
+  openGroupChat(rec.groupId);
+}
+
+async function acceptInvitation(inv) {
+  const uid = state.user.uid;
+  const displayName = state.profile?.displayName || state.user.displayName || "Member";
+  const batch = writeBatch(db);
+  batch.set(doc(db, "groups", inv.groupId, "members", uid), {
+    userId: uid,
+    displayName,
+    role: "MEMBER",
+    status: "ACTIVE",
+    joinedAt: serverTimestamp()
+  });
+  batch.set(doc(db, "users", uid, "memberships", inv.groupId), {
+    groupId: inv.groupId,
+    userId: uid,
+    groupName: inv.groupName || "Group",
+    groupDescription: inv.groupDescription || "",
+    role: "MEMBER",
+    memberCount: inv.memberCount || 1,
+    unreadCount: 0,
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+  batch.update(doc(db, "users", uid, "invitations", inv.groupId), { status: "ACCEPTED", updatedAt: serverTimestamp() });
+  await batch.commit();
+  showToast(`Joined ${inv.groupName}`);
+  openGroupChat(inv.groupId);
+}
+
+async function declineInvitation(inv) {
+  await updateDoc(doc(db, "users", state.user.uid, "invitations", inv.groupId), {
+    status: "DECLINED",
+    updatedAt: serverTimestamp()
+  });
+  showToast("Invitation declined");
+}
+
+function startDirectChatAndCall(member) {
+  const targetId = member.userId || member.id;
+  const pair = [state.user.uid, targetId].sort().join("_");
+  openHdVideoRoom(`direct_${pair}`, member.displayName || "Direct HD Call");
+}
+
+/* ===================== 1080p HD VIDEO CALL ROOM ===================== */
+function buildHdRoomUrl(groupId, fullHd) {
+  const clean = String(groupId).replace(/[^A-Za-z0-9]/g, "").slice(0, 28) || "Room";
+  const res = fullHd ? 1080 : 720;
+  return `https://meet.jit.si/ChatmiHD_${clean}#config.resolution=${res}&config.constraints.video.height.ideal=${res}`;
+}
+
+async function startCameraPreview() {
+  stopCameraPreview();
+  if (state.videoCamOff || !navigator.mediaDevices?.getUserMedia) {
+    $("video-camera-fallback").classList.remove("hidden");
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: state.videoFullHd ? 1920 : 1280 }, height: { ideal: state.videoFullHd ? 1080 : 720 } },
+      audio: true
+    });
+    state.videoStream = stream;
+    $("local-camera-video").srcObject = stream;
+    $("video-camera-fallback").classList.add("hidden");
+    stream.getAudioTracks().forEach((t) => { t.enabled = !state.videoMicMuted; });
+  } catch {
+    $("video-fallback-msg").textContent = "Allow camera & microphone permission in your browser for live HD preview";
+    $("video-camera-fallback").classList.remove("hidden");
+  }
+}
+
+function stopCameraPreview() {
+  if (state.videoStream) {
+    state.videoStream.getTracks().forEach((t) => t.stop());
+    state.videoStream = null;
+  }
+  $("local-camera-video").srcObject = null;
+}
+
+function openHdVideoRoom(roomId, title) {
+  state.videoSeconds = 0;
+  state.videoFullHd = true;
+  state.videoMicMuted = false;
+  state.videoCamOff = false;
+  state.videoRoomUrl = buildHdRoomUrl(roomId, true);
+
+  $("video-room-title").textContent = title;
+  $("video-res-badge").textContent = "1080p HD";
+  $("video-res-toggle").textContent = "1080p";
+  $("video-join-live-link").href = state.videoRoomUrl;
+  $("video-timer-badge").textContent = "🔒 00:00";
+  $("call-mic-btn").classList.remove("off");
+  $("call-cam-btn").classList.remove("off");
+  $("video-room-overlay").classList.remove("hidden");
+
+  clearInterval(state.videoTimer);
+  state.videoTimer = setInterval(() => {
+    state.videoSeconds += 1;
+    const m = String(Math.floor(state.videoSeconds / 60)).padStart(2, "0");
+    const s = String(state.videoSeconds % 60).padStart(2, "0");
+    $("video-timer-badge").textContent = `🔒 ${m}:${s}`;
+  }, 1000);
+
+  startCameraPreview();
+}
+
+function closeHdVideoRoom() {
+  clearInterval(state.videoTimer);
+  stopCameraPreview();
+  $("video-room-overlay").classList.add("hidden");
+}
+
+/* ===================== MODAL SHEETS ===================== */
+function openModal(title, contentNodes) {
+  $("modal-title").textContent = title;
+  const body = $("modal-body");
+  body.replaceChildren(...contentNodes);
+  $("modal-backdrop").classList.remove("hidden");
+}
+
+function closeModal() {
+  $("modal-backdrop").classList.add("hidden");
+}
+
+function openToolsSheet() {
+  const unreadAlerts = state.notifications.filter((n) => !n.read).length;
+  openModal(state.lang === "hi" ? "चैटमी टूल्स और शॉर्टकट" : "ChatMI Tools & Shortcuts", [
+    el("button", { class: "list-action-row", onclick: () => { closeModal(); openCreateGroupModal(); } }, [
+      el("span", { text: "＋ Create Group (Up to 20,000 members)" }), el("span", { text: "›" })
+    ]),
+    el("button", { class: "list-action-row", onclick: () => { closeModal(); openJoinByCodeModal(); } }, [
+      el("span", { text: "🔗 Join via Invite Code / Link" }), el("span", { text: "›" })
+    ]),
+    el("button", { class: "list-action-row", onclick: () => { closeModal(); openContactsModal(); } }, [
+      el("span", { text: "📇 Contact List • Chat & Video Call" }), el("span", { text: "›" })
+    ]),
+    el("button", { class: "list-action-row", onclick: () => { closeModal(); openBulkMessageModal(); } }, [
+      el("span", { text: "📢 Bulk Message (Up to 200 Contacts)" }), el("span", { text: "›" })
+    ]),
+    el("button", { class: "list-action-row", onclick: () => { closeModal(); openAlertsModal(); } }, [
+      el("span", { text: `🔔 Alerts & Notifications${unreadAlerts > 0 ? ` (${unreadAlerts} new)` : ""}` }),
+      el("span", { text: "›" })
+    ])
+  ]);
+}
+
+function openCreateGroupModal() {
+  const nameIn = el("input", { type: "text", placeholder: "e.g., Community Updates", maxlength: "80", required: "" });
+  const descIn = el("textarea", { rows: "2", placeholder: "What is this private group about?", maxlength: "400" });
+  const rulesIn = el("textarea", { rows: "2", placeholder: "Be respectful, no spam.", maxlength: "600" });
+  const maxIn = el("input", { type: "number", value: "20000", min: "10", max: "20000" });
+
+  const form = el("form", {
+    class: "stack-md",
+    onsubmit: (e) => {
+      e.preventDefault();
+      if (!nameIn.value.trim()) { showToast("Group name is required"); return; }
+      createNewGroup(nameIn.value, descIn.value, rulesIn.value, maxIn.value);
+    }
+  }, [
+    el("label", { class: "field" }, [el("span", { text: "Group Name *" }), nameIn]),
+    el("label", { class: "field" }, [el("span", { text: "Description" }), descIn]),
+    el("label", { class: "field" }, [el("span", { text: "Group Rules" }), rulesIn]),
+    el("label", { class: "field" }, [el("span", { text: "Max Members (Up to 20,000)" }), maxIn]),
+    el("button", { type: "submit", class: "btn-primary full-btn", text: "Create Private Group" })
+  ]);
+  openModal("Create Private Group", [form]);
+}
+
+function openJoinByCodeModal() {
+  const codeIn = el("input", { type: "text", placeholder: "Enter 8-character invite code or link" });
+  const form = el("form", {
+    class: "stack-md",
+    onsubmit: (e) => {
+      e.preventDefault();
+      joinGroupByInviteCode(codeIn.value);
+    }
+  }, [
+    el("p", { class: "muted-xs", text: "Paste an invite code or chatmi.in/join/CODE link." }),
+    el("label", { class: "field" }, [el("span", { text: "Invite Code / Link" }), codeIn]),
+    el("button", { type: "submit", class: "btn-primary full-btn", text: "Join Group" })
+  ]);
+  openModal("Join via Invite Code", [form]);
+}
+
+function openContactsModal() {
+  const nodes = state.directory.length === 0
+    ? [el("div", { class: "empty-card", text: "No members found in directory yet." })]
+    : state.directory.map((m) => {
+      const name = m.displayName || "ChatMI Member";
+      return el("div", { class: "group-row" }, [
+        el("div", { class: "avatar", text: getInitials(name) }),
+        el("div", { class: "group-row-body" }, [
+          el("strong", { text: name }),
+          el("span", { class: "muted-xs", text: m.about || m.phoneMasked || "ChatMI Member" })
+        ]),
+        el("button", {
+          type: "button",
+          class: "btn-tonal sm-btn",
+          text: "📹 Call",
+          onclick: () => { closeModal(); startDirectChatAndCall(m); }
+        })
+      ]);
+    });
+  openModal(`Member Contacts (${state.directory.length})`, nodes);
+}
+
+function openBulkMessageModal() {
+  const msgIn = el("textarea", { rows: "3", placeholder: "Write a message to broadcast to selected groups (up to 200)...", maxlength: "2000" });
+  const selected = new Set();
+  const list = el("div", { class: "stack-xs" }, state.memberships.slice(0, 200).map((m) => {
+    const id = m.groupId || m.id;
+    const cb = el("input", { type: "checkbox", onchange: () => { if (cb.checked) selected.add(id); else selected.delete(id); } });
+    return el("label", { class: "checkbox-row card-box" }, [cb, el("span", { text: m.groupName || "Group" })]);
+  }));
+
+  const sendBtn = el("button", {
+    type: "button",
+    class: "btn-primary full-btn",
+    text: "Send Bulk Broadcast",
+    onclick: async () => {
+      const txt = msgIn.value.trim();
+      if (!txt || selected.size === 0) { showToast("Select at least 1 group and enter a message"); return; }
+      let sent = 0;
+      for (const gId of selected) {
+        try {
+          await addDoc(collection(db, "groups", gId, "messages"), {
+            groupId: gId,
+            senderId: state.user.uid,
+            senderName: state.profile?.displayName || "Member",
+            senderRole: "MEMBER",
+            contentType: "TEXT",
+            text: txt,
+            readCount: 1,
+            deleted: false,
+            createdAt: serverTimestamp()
+          });
+          sent += 1;
+        } catch {}
+      }
+      closeModal();
+      showToast(`Broadcast delivered to ${sent}/${selected.size} groups`);
+    }
+  });
+  openModal("Bulk Broadcast (Up to 200)", [msgIn, list, sendBtn]);
+}
+
+function openAlertsModal() {
+  const nodes = state.notifications.length === 0
+    ? [el("div", { class: "empty-card", text: "You're all caught up! No new alerts." })]
+    : state.notifications.map((n) => el("div", { class: "card-box stack-xs" }, [
+      el("strong", { text: n.title || "Notification" }),
+      el("p", { class: "muted-xs", text: n.body || "" })
+    ]));
+  openModal("Alerts & Notifications", nodes);
+}
+
+function openAdminDashboardModal() {
+  const urlIn = el("input", {
+    type: "url",
+    value: state.platformConfig.updateUrl || CHATMI_CONFIG.androidApkDownloadUrl || "",
+    placeholder: "https://.../ChatMI.apk"
+  });
+  const verCodeIn = el("input", { type: "number", value: String(state.platformConfig.latestVersionCode || 2) });
+  const verNameIn = el("input", { type: "text", value: state.platformConfig.latestVersionName || "1.1" });
+  const notesIn = el("textarea", { rows: "2", value: state.platformConfig.updateNotes || "New ChatMI mobile update available." });
+
+  const form = el("form", {
+    class: "stack-md",
+    onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        await setDoc(doc(db, "platform_config", "global"), {
+          latestVersionCode: Number(verCodeIn.value) || 2,
+          latestVersionName: verNameIn.value.trim() || "1.1",
+          updateUrl: urlIn.value.trim(),
+          updateNotes: notesIn.value.trim(),
+          updatePublishedAt: serverTimestamp()
+        }, { merge: true });
+        showToast("Update & APK link published live!");
+        closeModal();
+      } catch (err) {
+        showToast(err.message || "Admin write failed");
+      }
+    }
+  }, [
+    el("div", { class: "card-box row-between" }, [
+      el("span", { text: `Joined Groups: ${state.memberships.length}` }),
+      el("span", { text: `Directory Members: ${state.directory.length + 1}` })
+    ]),
+    el("h4", { text: "Publish Android APK / App Update Link" }),
+    el("div", { class: "row-gap" }, [
+      el("label", { class: "field flex-1" }, [el("span", { text: "Version Code" }), verCodeIn]),
+      el("label", { class: "field flex-1" }, [el("span", { text: "Version Name" }), verNameIn])
+    ]),
+    el("label", { class: "field" }, [el("span", { text: "HTTPS APK / Play Store Download URL" }), urlIn]),
+    el("label", { class: "field" }, [el("span", { text: "What's New" }), notesIn]),
+    el("button", { type: "submit", class: "btn-primary full-btn", text: "Publish Update & Homepage Download Link" })
+  ]);
+  openModal("Admin Dashboard", [form]);
+}
+
+function openLegalModal(type) {
+  if (type === "privacy") {
+    openModal("ChatMI Privacy Policy (chatmi.in)", [
+      el("p", { text: "ChatMI (chatmi.in) collects only the account profile, private group messages, and settings required to deliver secure real-time group messaging and HD video calling." }),
+      el("p", { text: "All private groups are invite-only and protected by Cloud Firestore Zero-Trust Security Rules. We never sell your phone number, contacts, or messages to third parties." }),
+      el("p", { class: "muted-xs", text: "Contact: support@chatmi.app • Domain: https://chatmi.in" })
+    ]);
+  } else {
+    openModal("ChatMI Terms & Conditions (v2.0)", [
+      el("p", { text: "1. Eligibility: Users must be at least 13 years old (or have parental consent under India's DPDP Act)." }),
+      el("p", { text: "2. Community Standards: Zero tolerance for hate speech, harassment, spam, fraud, or unlawful content." }),
+      el("p", { text: "3. Private Groups & Video Calls: Group admins manage invites and rules. Camera/mic permissions are used only when you join an HD video call." })
+    ]);
+  }
+}
+
+/* ===================== TAB SWITCHING ===================== */
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+  $(`tab-${tab}`).classList.remove("hidden");
+  document.querySelectorAll(".nav-item").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tab);
+  });
+}
+
+/* ===================== EVENT WIRING ===================== */
+function bindEvents() {
+  // Language buttons (Auth & Profile)
+  document.querySelectorAll("[data-lang]").forEach((b) => {
+    b.addEventListener("click", () => applyLanguage(b.dataset.lang));
+  });
+  document.querySelectorAll(".app-lang-choice").forEach((b) => {
+    b.addEventListener("click", () => applyLanguage(b.dataset.appLang));
+  });
+  document.querySelectorAll(".theme-choice").forEach((b) => {
+    b.addEventListener("click", () => applyTheme(b.dataset.themeChoice));
+  });
+  document.querySelectorAll(".wall-choice").forEach((b) => {
+    b.addEventListener("click", () => applyWallpaper(b.dataset.wall));
+  });
+
+  // Legal modal triggers
+  document.querySelectorAll(".open-privacy-btn").forEach((b) => b.addEventListener("click", () => openLegalModal("privacy")));
+  document.querySelectorAll(".open-terms-btn").forEach((b) => b.addEventListener("click", () => openLegalModal("terms")));
+  $("modal-close-btn").addEventListener("click", closeModal);
+  $("modal-backdrop").addEventListener("click", (e) => { if (e.target === $("modal-backdrop")) closeModal(); });
+
+  // Auth mode switcher
+  document.querySelectorAll("[data-auth-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.authMode;
+      document.querySelectorAll("[data-auth-mode]").forEach((b) => {
+        const active = b.dataset.authMode === mode;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+      $("form-signin").classList.toggle("hidden", mode !== "signin");
+      $("form-signup").classList.toggle("hidden", mode !== "signup");
+      $("form-forgot").classList.toggle("hidden", mode !== "forgot");
+    });
+  });
+
+  // 6-digit numeric PIN input filtering + counter + eye toggle
+  [
+    ["signin-pin", "signin-pin-count"],
+    ["signup-pin", "signup-pin-count"],
+    ["forgot-pin", "forgot-pin-count"]
+  ].forEach(([inId, countId]) => {
+    const input = $(inId);
+    input.addEventListener("input", () => {
+      input.value = input.value.replace(/\D/g, "").slice(0, 6);
+      $(countId).textContent = `${input.value.length}/6 digits (numbers 0–9 only)`;
+    });
+  });
+
+  document.querySelectorAll(".toggle-pin").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = $(btn.dataset.target);
+      target.type = target.type === "password" ? "text" : "password";
+    });
+  });
+
+  // SIGN UP SUBMIT (ONLY Email/Mobile + 6-digit numeric PIN + Google Verification)
+  $("form-signup").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const status = $("signup-status");
+    setBanner(status, "", "");
+    if (!requireFirebaseConfigured(status)) return;
+    const resolved = resolveAuthIdentifier($("signup-identifier").value);
+    const pin = $("signup-pin").value;
+    if (!resolved) { setBanner(status, "error", "Please enter a valid Email ID or 10-digit Mobile Number."); return; }
+    if (!isValidSixDigitPin(pin)) { setBanner(status, "error", "Please enter an exact 6-digit numeric password (0–9)."); return; }
+    if (!$("signup-terms").checked) {
+      $("signup-terms").checked = true;
+    }
+
+    state.pendingSignUp = { displayName: resolved.defaultName, phone: resolved.phone };
+    try {
+      const user = await performGooglePopup();
+      await savePinAccount(resolved.key, pin, user.email || "");
+      showToast("Account created on ChatMI!");
+    } catch (err) {
+      state.pendingSignUp = null;
+      setBanner(status, "error", err.message || "Sign-up cancelled or failed.");
+    }
+  });
+
+  // SIGN IN SUBMIT
+  $("form-signin").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const status = $("signin-status");
+    setBanner(status, "", "");
+    if (!requireFirebaseConfigured(status)) return;
+    const resolved = resolveAuthIdentifier($("signin-identifier").value);
+    const pin = $("signin-pin").value;
+    if (!resolved) { setBanner(status, "error", "Please enter a valid Email ID or 10-digit Mobile Number."); return; }
+    if (!isValidSixDigitPin(pin)) { setBanner(status, "error", "Please enter your 6-digit numeric password."); return; }
+    if (!(await hasPinAccount(resolved.key))) {
+      setBanner(status, "error", "No account registered on this browser yet. Tap Create Account or Continue with Google.");
+      return;
+    }
+    if (!(await verifyPinAccount(resolved.key, pin))) {
+      setBanner(status, "error", "Incorrect Email/Mobile or 6-digit password. Tap Forgot Password to reset.");
+      return;
+    }
+    try {
+      await performGooglePopup();
+    } catch (err) {
+      setBanner(status, "error", err.message || "Sign-in cancelled or failed.");
+    }
+  });
+
+  // FORGOT PASSWORD SUBMIT
+  $("form-forgot").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const status = $("forgot-status");
+    setBanner(status, "", "");
+    if (!requireFirebaseConfigured(status)) return;
+    const resolved = resolveAuthIdentifier($("forgot-identifier").value);
+    const newPin = $("forgot-pin").value;
+    if (!resolved) { setBanner(status, "error", "Enter your registered Email ID or 10-digit Mobile Number."); return; }
+    if (!isValidSixDigitPin(newPin)) { setBanner(status, "error", "Enter a new exact 6-digit numeric password (0–9)."); return; }
+    try {
+      const user = await performGooglePopup();
+      await savePinAccount(resolved.key, newPin, user.email || "");
+      setBanner(status, "success", "New 6-digit password saved! Signed in.");
+    } catch (err) {
+      setBanner(status, "error", err.message || "Verification failed.");
+    }
+  });
+
+  // Direct Google Sign-In / Sign-Up buttons
+  [$("google-signin-btn"), $("google-signup-btn")].forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const status = btn.id === "google-signin-btn" ? $("signin-status") : $("signup-status");
+      setBanner(status, "", "");
+      if (!requireFirebaseConfigured(status)) return;
+      try {
+        await performGooglePopup();
+      } catch (err) {
+        setBanner(status, "error", err.message || "Google Sign-In failed.");
+      }
+    });
+  });
+
+  // Navigation items (Rail + Bottom Bar)
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  // Home buttons
+  $("home-tools-btn").addEventListener("click", openToolsSheet);
+  $("home-search-btn").addEventListener("click", () => {
+    switchTab("groups");
+    $("groups-search-wrap").classList.remove("hidden");
+    $("groups-search-input").focus();
+  });
+
+  // Groups buttons
+  $("groups-search-toggle").addEventListener("click", () => {
+    $("groups-search-wrap").classList.toggle("hidden");
+    if (!$("groups-search-wrap").classList.contains("hidden")) $("groups-search-input").focus();
+  });
+  $("groups-search-input").addEventListener("input", renderGroups);
+  $("groups-join-btn").addEventListener("click", openJoinByCodeModal);
+  $("groups-contacts-btn").addEventListener("click", openContactsModal);
+  $("groups-fab-create").addEventListener("click", openCreateGroupModal);
+
+  // Messages buttons
+  $("msg-search-toggle").addEventListener("click", () => {
+    $("msg-search-wrap").classList.toggle("hidden");
+    if (!$("msg-search-wrap").classList.contains("hidden")) $("msg-search-input").focus();
+  });
+  $("msg-search-input").addEventListener("input", renderMessagesList);
+  $("msg-qr-btn").addEventListener("click", openJoinByCodeModal);
+  $("msg-contacts-btn").addEventListener("click", openContactsModal);
+  $("msg-bulk-btn").addEventListener("click", openBulkMessageModal);
+  $("msg-fab-create").addEventListener("click", openCreateGroupModal);
+  document.querySelectorAll("[data-msg-filter]").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.msgFilter = b.dataset.msgFilter;
+      document.querySelectorAll("[data-msg-filter]").forEach((x) => x.classList.toggle("active", x === b));
+      renderMessagesList();
+    });
+  });
+
+  // Chat pane buttons
+  $("chat-back-btn").addEventListener("click", () => $("chat-pane").classList.remove("mobile-open"));
+  $("chat-video-btn").addEventListener("click", () => {
+    if (state.activeGroupId) openHdVideoRoom(state.activeGroupId, state.activeGroup?.name || "Group HD Call");
+  });
+  $("chat-invite-btn").addEventListener("click", () => {
+    const code = state.activeGroup?.inviteCode;
+    if (!code) { showToast("Invite code unavailable"); return; }
+    const link = `${CHATMI_CONFIG.domain}/join/${code}`;
+    navigator.clipboard?.writeText(link).catch(() => {});
+    showToast(`Invite Code: ${code} (link copied)`);
+  });
+  document.querySelectorAll("[data-chat-tab]").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.activeChatTab = b.dataset.chatTab;
+      document.querySelectorAll("[data-chat-tab]").forEach((x) => x.classList.toggle("active", x === b));
+      renderChatMessages();
+    });
+  });
+  $("reply-banner-close").addEventListener("click", () => { state.replyTarget = null; updateReplyBanner(); });
+  $("chat-composer").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = $("composer-input");
+    const txt = input.value;
+    if (!txt.trim()) return;
+    input.value = "";
+    await sendCurrentChatMessage(txt, $("composer-announce").checked);
+    $("composer-announce").checked = false;
+  });
+
+  // Full-Screen Message Details actions
+  $("msg-detail-close").addEventListener("click", () => $("msg-detail-overlay").classList.add("hidden"));
+  $("detail-copy-btn").addEventListener("click", () => {
+    navigator.clipboard?.writeText(state.selectedDetailMessage?.text || "").catch(() => {});
+    showToast("Message copied!");
+  });
+  $("detail-reply-btn").addEventListener("click", () => {
+    state.replyTarget = state.selectedDetailMessage;
+    updateReplyBanner();
+    $("msg-detail-overlay").classList.add("hidden");
+    $("composer-input").focus();
+  });
+  $("detail-forward-btn").addEventListener("click", () => {
+    const msg = state.selectedDetailMessage;
+    $("msg-detail-overlay").classList.add("hidden");
+    const nodes = state.memberships.map((m) => el("button", {
+      type: "button",
+      class: "list-action-row",
+      onclick: async () => {
+        await addDoc(collection(db, "groups", m.groupId || m.id, "messages"), {
+          groupId: m.groupId || m.id,
+          senderId: state.user.uid,
+          senderName: state.profile?.displayName || "Member",
+          senderRole: m.role || "MEMBER",
+          contentType: "TEXT",
+          text: msg?.text || "",
+          forwardedFromGroup: state.activeGroup?.name || "Group",
+          readCount: 1,
+          deleted: false,
+          createdAt: serverTimestamp()
+        });
+        closeModal();
+        showToast(`Forwarded to ${m.groupName}`);
+      }
+    }, [el("span", { text: m.groupName || "Group" }), el("span", { text: "↪" })]));
+    openModal("Forward Message To", nodes);
+  });
+  $("msg-detail-receipts-btn").addEventListener("click", async () => {
+    const panel = $("detail-receipts-panel");
+    const list = $("detail-receipts-list");
+    panel.classList.toggle("hidden");
+    if (panel.classList.contains("hidden") || !state.selectedDetailMessage || !state.activeGroupId) return;
+    list.replaceChildren(el("span", { class: "muted-xs", text: "Loading receipts..." }));
+    try {
+      const snap = await getDocs(collection(db, "groups", state.activeGroupId, "messages", state.selectedDetailMessage.id, "receipts"));
+      list.replaceChildren();
+      if (snap.empty) {
+        list.appendChild(el("span", { class: "muted-xs", text: "No receipts recorded yet." }));
+      } else {
+        snap.docs.forEach((d) => {
+          const r = d.data();
+          list.appendChild(el("div", { class: "row-between" }, [
+            el("span", { text: `✓✓ ${r.displayName || "Member"}` }),
+            el("span", { class: "muted-xs", text: formatFullTime(r.readAt) })
+          ]));
+        });
+      }
+    } catch {
+      list.replaceChildren(el("span", { class: "muted-xs", text: "Read receipts unavailable." }));
+    }
+  });
+
+  // Video Hub & Call Room controls
+  $("video-search-toggle").addEventListener("click", () => {
+    $("video-search-wrap").classList.toggle("hidden");
+    if (!$("video-search-wrap").classList.contains("hidden")) $("video-search-input").focus();
+  });
+  $("video-search-input").addEventListener("input", renderVideoHub);
+  $("video-contacts-btn").addEventListener("click", openContactsModal);
+  $("video-instant-btn").addEventListener("click", () => {
+    const roomId = `Instant_${(state.user?.uid || "web").slice(0, 10)}_${Date.now().toString().slice(-5)}`;
+    openHdVideoRoom(roomId, `${state.profile?.displayName || "My"}'s HD Call`);
+  });
+  $("video-join-btn").addEventListener("click", () => {
+    const input = el("input", { type: "text", placeholder: "Paste HD call link or room code" });
+    openModal("Join HD Video Call", [
+      el("form", {
+        class: "stack-md",
+        onsubmit: (e) => {
+          e.preventDefault();
+          const v = input.value.trim();
+          closeModal();
+          if (v.startsWith("https://")) window.open(v, "_blank", "noopener,noreferrer");
+          else if (v) openHdVideoRoom(v, `Room ${v}`);
+        }
+      }, [input, el("button", { type: "submit", class: "btn-primary full-btn", text: "Join Room" })])
+    ]);
+  });
+  document.querySelectorAll("[data-video-filter]").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.videoFilter = b.dataset.videoFilter;
+      document.querySelectorAll("[data-video-filter]").forEach((x) => x.classList.toggle("active", x === b));
+      renderVideoHub();
+    });
+  });
+  $("video-res-toggle").addEventListener("click", () => {
+    state.videoFullHd = !state.videoFullHd;
+    $("video-res-badge").textContent = state.videoFullHd ? "1080p HD" : "720p HD";
+    $("video-res-toggle").textContent = state.videoFullHd ? "1080p" : "720p";
+    startCameraPreview();
+  });
+  $("video-copy-link-btn").addEventListener("click", () => {
+    navigator.clipboard?.writeText(state.videoRoomUrl).catch(() => {});
+    showToast("HD Video Call link copied!");
+  });
+  $("call-mic-btn").addEventListener("click", () => {
+    state.videoMicMuted = !state.videoMicMuted;
+    $("call-mic-btn").classList.toggle("off", state.videoMicMuted);
+    state.videoStream?.getAudioTracks().forEach((t) => { t.enabled = !state.videoMicMuted; });
+  });
+  $("call-cam-btn").addEventListener("click", () => {
+    state.videoCamOff = !state.videoCamOff;
+    $("call-cam-btn").classList.toggle("off", state.videoCamOff);
+    startCameraPreview();
+  });
+  $("call-end-btn").addEventListener("click", closeHdVideoRoom);
+
+  // Profile Form & Controls
+  $("profile-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.user) return;
+    const displayName = $("profile-name").value.trim().slice(0, 80);
+    const countryCode = $("profile-country").value.trim().slice(0, 8) || "+91";
+    const phoneNumber = $("profile-phone").value.replace(/\D/g, "").slice(0, 15);
+    const about = $("profile-about").value.trim().slice(0, 300);
+    const showPhoneToMembers = $("profile-show-phone").checked;
+    if (!displayName) { showToast("Display name cannot be empty"); return; }
+
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, "users", state.user.uid), {
+        displayName, countryCode, phoneNumber, about, showPhoneToMembers, updatedAt: serverTimestamp()
+      });
+      batch.update(doc(db, "public_profiles", state.user.uid), {
+        displayName,
+        about,
+        phoneMasked: showPhoneToMembers && phoneNumber.length >= 4 ? `${countryCode} ${phoneNumber}` : "",
+        updatedAt: serverTimestamp()
+      });
+      await batch.commit();
+      showToast("Profile updated!");
+    } catch (err) {
+      showToast(err.message || "Could not save profile");
+    }
+  });
+  $("profile-admin-btn").addEventListener("click", openAdminDashboardModal);
+  $("profile-alerts-btn").addEventListener("click", openAlertsModal);
+  $("profile-signout-btn").addEventListener("click", async () => {
+    clearSubscriptions();
+    if (auth) await signOut(auth);
+  });
+}
+
+/* ===================== BOOTSTRAP ===================== */
+applyTheme(state.theme);
+applyWallpaper(state.wallpaper);
+applyLanguage(state.lang);
+renderAndroidDownloadBanner();
+bindEvents();
+
+if (auth) {
+  onAuthStateChanged(auth, async (user) => {
+    state.user = user;
+    if (!user) {
+      clearSubscriptions();
+      $("app-shell").classList.add("hidden");
+      $("auth-view").classList.remove("hidden");
+      return;
+    }
+    try {
+      await ensureUserBootstrap(user);
+    } catch (err) {
+      showToast(err.message || "Profile sync warning");
+    }
+    $("auth-view").classList.add("hidden");
+    $("app-shell").classList.remove("hidden");
+    switchTab("messages"); // Default post-login landing on Messages
+    startUserSubscriptions(user.uid);
+
+    // Handle /join/<CODE> deep links on chatmi.in
+    const match = window.location.pathname.match(/\/join\/([A-Za-z0-9]+)/i);
+    if (match && match[1]) {
+      window.history.replaceState({}, "", "/");
+      joinGroupByInviteCode(match[1]);
+    }
+  });
+}

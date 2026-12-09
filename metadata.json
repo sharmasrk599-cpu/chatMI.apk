@@ -1,0 +1,6 @@
+{
+  "name": "Chatmi",
+  "description": "Chatmi (My Social Group) — Large-scale social group communication app with announcements, media sharing, read receipts, and admin tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

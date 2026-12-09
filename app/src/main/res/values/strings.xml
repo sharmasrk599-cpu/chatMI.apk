@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Chatmi</string>
+    <string name="app_subtitle">My Social Group</string>
+    <string name="notif_channel_messages_name">Group Messages</string>
+    <string name="notif_channel_messages_desc">New messages, documents, images, videos, and audio in your groups.</string>
+    <string name="notif_channel_announcements_name">Urgent Announcements</string>
+    <string name="notif_channel_announcements_desc">High-priority group announcements and unread reminders.</string>
+    <string name="notif_channel_admin_name">Group Moderation &amp; Alerts</string>
+    <string name="notif_channel_admin_desc">Join requests, role updates, and admin notices.</string>
+    <string name="cd_app_logo">Chatmi app logo</string>
+    <string name="cd_welcome_banner">Chatmi community illustration</string>
+    <string name="cd_navigate_back">Navigate back</string>
+    <string name="cd_send_message">Send message</string>
+    <string name="cd_attach_file">Attach media or document</string>
+    <string name="cd_voice_typing">Speak to type message</string>
+    <string name="cd_stop_voice_typing">Stop voice typing</string>
+    <string name="voice_typing_prompt_en">Speak your message...</string>
+    <string name="voice_typing_prompt_hi">अपना संदेश बोलें...</string>
+</resources>
