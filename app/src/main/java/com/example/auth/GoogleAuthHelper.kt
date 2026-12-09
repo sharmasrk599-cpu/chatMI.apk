@@ -4,13 +4,13 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
-import android.util.Patterns
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialInterruptedException
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
@@ -25,16 +25,21 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicReference
 
 private const val AUTH_TAG = "Auth"
+private const val AUTO_SIGN_IN_TIMEOUT_MS = 3000L
+private val EMAIL_REGEX = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -52,6 +57,7 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 
 /**
  * Silent Auto-Sign-In on Startup using GetGoogleIdOption (single option per GetCredentialRequest).
+ * Bounded by a short timeout and returns a cancellable Job so manual Sign Up / Sign In is never blocked.
  */
 fun attemptAutoSignIn(
     context: Context,
@@ -59,16 +65,16 @@ fun attemptAutoSignIn(
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
-) {
+): Job? {
     if (Firebase.auth.currentUser != null) {
         onAuthSuccess()
-        return
+        return null
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
         onUnauthenticated()
-        return
+        return null
     }
     val activityContext = context.findActivity() ?: context
     val googleIdOption = GetGoogleIdOption.Builder()
@@ -80,9 +86,12 @@ fun attemptAutoSignIn(
         .addCredentialOption(googleIdOption)
         .build()
 
-    scope.launch {
+    return scope.launch {
         try {
-            val cred = credentialManager.getCredential(activityContext, request).credential
+            val response = withTimeoutOrNull(AUTO_SIGN_IN_TIMEOUT_MS) {
+                credentialManager.getCredential(activityContext, request)
+            }
+            val cred = response?.credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -90,6 +99,8 @@ fun attemptAutoSignIn(
             } else {
                 onUnauthenticated()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             onUnauthenticated()
         }
@@ -97,7 +108,10 @@ fun attemptAutoSignIn(
 }
 
 /**
- * Interactive Google Sign-In using GetSignInWithGoogleOption (single option per GetCredentialRequest).
+ * Interactive Google Sign-In using GetSignInWithGoogleOption (strictly one option per GetCredentialRequest).
+ * Waits briefly if requested so IME/dialog transitions settle before opening the Credential Manager sheet,
+ * retries once on transient GetCredentialInterruptedException, and falls back to a separate single-option
+ * GetGoogleIdOption(filterByAuthorizedAccounts = false) request on non-cancellation credential errors.
  */
 fun onGoogleSignInClicked(
     context: Context,
@@ -107,6 +121,7 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {},
     isHindi: Boolean = false,
+    settleDelayMs: Long = 160L,
     onPostSignInPersist: suspend (FirebaseUser?) -> Unit = {}
 ) {
     val clientId = try {
@@ -119,7 +134,7 @@ fun onGoogleSignInClicked(
         return
     }
     val activity = context.findActivity()
-    if (activity == null) {
+    if (activity == null || activity.isFinishing || activity.isDestroyed) {
         onAuthError(
             if (isHindi) "Google साइन-इन विंडो लॉन्च नहीं हो सकी। कृपया ऐप पुनः खोलें।"
             else "Unable to launch Google Sign-In from this screen. Please reopen the app."
@@ -127,20 +142,65 @@ fun onGoogleSignInClicked(
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
+    val primaryRequest = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
         .build()
 
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(activity, request).credential
+            if (settleDelayMs > 0L) {
+                delay(settleDelayMs)
+            }
+            if (activity.isFinishing || activity.isDestroyed) {
+                onAuthCancelled()
+                return@launch
+            }
+            val response = try {
+                try {
+                    credentialManager.getCredential(activity, primaryRequest)
+                } catch (interrupted: GetCredentialInterruptedException) {
+                    Log.w(AUTH_TAG, "Credential Manager interrupted; retrying once after brief delay", interrupted)
+                    delay(250L)
+                    credentialManager.getCredential(activity, primaryRequest)
+                }
+            } catch (e: GetCredentialCancellationException) {
+                throw e
+            } catch (primaryError: GetCredentialException) {
+                Log.w(
+                    AUTH_TAG,
+                    "Primary GetSignInWithGoogleOption failed (${primaryError.type}); retrying with separate GetGoogleIdOption",
+                    primaryError
+                )
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                try {
+                    credentialManager.getCredential(activity, fallbackRequest)
+                } catch (fallbackCancel: GetCredentialCancellationException) {
+                    throw fallbackCancel
+                } catch (fallbackErr: Exception) {
+                    Log.w(AUTH_TAG, "Fallback GetGoogleIdOption also failed: ${fallbackErr.message}", fallbackErr)
+                    throw primaryError
+                }
+            }
+
+            val cred = response.credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 val authResult = Firebase.auth
                     .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
                     .await()
                 withContext(NonCancellable) {
-                    onPostSignInPersist(authResult.user ?: Firebase.auth.currentUser)
+                    runCatching {
+                        onPostSignInPersist(authResult.user ?: Firebase.auth.currentUser)
+                    }.onFailure { persistErr ->
+                        Log.w(AUTH_TAG, "Post sign-in local persistence warning: ${persistErr.message}", persistErr)
+                    }
                 }
                 onAuthSuccess()
             } else {
@@ -192,6 +252,20 @@ fun onGoogleSignInClicked(
 }
 
 /**
+ * Converts any Unicode decimal digit (including Hindi/Devanagari ०–९) to standard ASCII 0–9 digits.
+ */
+fun normalizeAsciiDigits(raw: String): String = buildString(raw.length) {
+    for (ch in raw) {
+        if (ch in '0'..'9') {
+            append(ch)
+        } else if (Character.isDigit(ch)) {
+            val numeric = Character.getNumericValue(ch)
+            if (numeric in 0..9) append(('0'.code + numeric).toChar())
+        }
+    }
+}
+
+/**
  * Profile fields captured on the Sign Up tab before completing Firebase Google Sign-In,
  * applied once during ChatmiRepository.ensureUserBootstrap().
  */
@@ -218,7 +292,7 @@ object PendingSignUpHolder {
 }
 
 /**
- * Normalized username identifier supporting either an Email ID or a 10-15 digit Mobile Number.
+ * Normalized username identifier supporting Email ID, 10-15 digit Mobile Number, or a plain Username (3-40 chars).
  */
 data class ResolvedAuthIdentifier(
     val normalizedKey: String,
@@ -231,7 +305,8 @@ fun resolveAuthIdentifier(rawInput: String): ResolvedAuthIdentifier? {
     val trimmed = rawInput.trim()
     if (trimmed.isEmpty()) return null
 
-    if (Patterns.EMAIL_ADDRESS.matcher(trimmed).matches()) {
+    if (trimmed.contains("@")) {
+        if (!EMAIL_REGEX.matches(trimmed)) return null
         val cleanEmail = trimmed.lowercase()
         val localName = cleanEmail.substringBefore("@").ifBlank { "Chatmi Member" }
         return ResolvedAuthIdentifier(
@@ -242,30 +317,44 @@ fun resolveAuthIdentifier(rawInput: String): ResolvedAuthIdentifier? {
         )
     }
 
-    // Check if input is a mobile number (allow +, spaces, dashes, parentheses; disallow letters)
-    if (trimmed.any { it.isLetter() }) return null
-    val digitsOnly = trimmed.filter { it.isDigit() }
-    if (digitsOnly.length !in 10..15) return null
+    // If input has no letters, treat it as a mobile number (must have 10-15 digits)
+    if (!trimmed.any { it.isLetter() }) {
+        val digitsOnly = normalizeAsciiDigits(trimmed)
+        if (digitsOnly.length !in 10..15) return null
 
-    val canonicalDigits = when {
-        digitsOnly.length == 10 -> "91$digitsOnly"
-        digitsOnly.length == 11 && digitsOnly.startsWith("0") -> "91${digitsOnly.drop(1)}"
-        else -> digitsOnly
+        val canonicalDigits = when {
+            digitsOnly.length == 10 -> "91$digitsOnly"
+            digitsOnly.length == 11 && digitsOnly.startsWith("0") -> "91${digitsOnly.drop(1)}"
+            else -> digitsOnly
+        }
+        val localPhone10 = if (canonicalDigits.startsWith("91") && canonicalDigits.length == 12) {
+            canonicalDigits.drop(2)
+        } else {
+            canonicalDigits
+        }
+        return ResolvedAuthIdentifier(
+            normalizedKey = "phone:$canonicalDigits",
+            isPhone = true,
+            normalizedPhone = localPhone10.take(15),
+            defaultDisplayName = "Member ${localPhone10.takeLast(4)}"
+        )
     }
-    val localPhone10 = if (canonicalDigits.startsWith("91") && canonicalDigits.length == 12) {
-        canonicalDigits.drop(2)
-    } else {
-        canonicalDigits
-    }
+
+    // Otherwise accept a valid Username (at least 3 characters, letters/digits/spaces/._-)
+    val cleanUsername = trimmed.replace(Regex("\\s+"), " ")
+    if (cleanUsername.length !in 3..40) return null
     return ResolvedAuthIdentifier(
-        normalizedKey = "phone:$canonicalDigits",
-        isPhone = true,
-        normalizedPhone = localPhone10.take(15),
-        defaultDisplayName = "Member ${localPhone10.takeLast(4)}"
+        normalizedKey = "user:${cleanUsername.lowercase()}",
+        isPhone = false,
+        normalizedPhone = "",
+        defaultDisplayName = cleanUsername.take(80)
     )
 }
 
-fun isValidSixDigitPin(pin: String): Boolean = pin.length == 6 && pin.all { it.isDigit() }
+fun isValidSixDigitPin(pin: String): Boolean {
+    val normalized = normalizeAsciiDigits(pin)
+    return normalized.length == 6 && pin.length == 6
+}
 
 /**
  * Creates a Chatmi account using ONLY Email ID or Mobile Number + a 6-digit numeric password (0-9),
@@ -293,7 +382,8 @@ fun signUpWithEmailOrPhone(
         )
         return
     }
-    if (!isValidSixDigitPin(sixDigitPassword)) {
+    val normalizedPin = normalizeAsciiDigits(sixDigitPassword)
+    if (normalizedPin.length != 6) {
         onAuthError(
             if (isHindi) "कृपया ठीक 6 अंकों का संख्यात्मक पासवर्ड (0-9) दर्ज करें।"
             else "Please enter an exact 6-digit numeric password (0–9)."
@@ -329,7 +419,7 @@ fun signUpWithEmailOrPhone(
             val googleEmail = user?.email.orEmpty()
             pinStore.savePinAccount(
                 normalizedIdentifier = resolved.normalizedKey,
-                sixDigitPin = sixDigitPassword,
+                sixDigitPin = normalizedPin,
                 linkedGoogleEmail = googleEmail
             )
         }
@@ -360,7 +450,8 @@ fun signInWithEmailOrPhone(
         )
         return
     }
-    if (!isValidSixDigitPin(sixDigitPassword)) {
+    val normalizedPin = normalizeAsciiDigits(sixDigitPassword)
+    if (normalizedPin.length != 6) {
         onAuthError(
             if (isHindi) "कृपया अपना 6 अंकों का संख्यात्मक पासवर्ड दर्ज करें।"
             else "Please enter your 6-digit numeric password."
@@ -382,7 +473,7 @@ fun signInWithEmailOrPhone(
             return@launch
         }
 
-        val pinMatches = pinStore.verifyPin(resolved.normalizedKey, sixDigitPassword)
+        val pinMatches = pinStore.verifyPin(resolved.normalizedKey, normalizedPin)
         if (!pinMatches) {
             onAuthError(
                 if (isHindi) {
@@ -430,7 +521,8 @@ fun recoverAndResetSixDigitPin(
         )
         return
     }
-    if (!isValidSixDigitPin(newSixDigitPassword)) {
+    val normalizedNewPin = normalizeAsciiDigits(newSixDigitPassword)
+    if (normalizedNewPin.length != 6) {
         onError(
             if (isHindi) "कृपया नया 6 अंकों का संख्यात्मक पासवर्ड (0-9) दर्ज करें।"
             else "Please enter a new exact 6-digit numeric password (0–9)."
@@ -458,7 +550,7 @@ fun recoverAndResetSixDigitPin(
             val googleEmail = user?.email.orEmpty()
             pinStore.savePinAccount(
                 normalizedIdentifier = resolved.normalizedKey,
-                sixDigitPin = newSixDigitPassword,
+                sixDigitPin = normalizedNewPin,
                 linkedGoogleEmail = googleEmail
             )
         }

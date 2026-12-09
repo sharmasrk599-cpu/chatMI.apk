@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
@@ -149,7 +151,8 @@ function formatFullTime(ts) {
 function resolveAuthIdentifier(raw) {
   const trimmed = String(raw || "").trim();
   if (!trimmed) return null;
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+  if (trimmed.includes("@")) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) return null;
     const email = trimmed.toLowerCase();
     return {
       key: email,
@@ -158,18 +161,27 @@ function resolveAuthIdentifier(raw) {
       defaultName: email.split("@")[0] || "ChatMI Member"
     };
   }
-  if (/[a-zA-Z]/.test(trimmed)) return null;
-  const digits = trimmed.replace(/\D/g, "");
-  if (digits.length < 10 || digits.length > 15) return null;
-  let canonical = digits;
-  if (digits.length === 10) canonical = `91${digits}`;
-  else if (digits.length === 11 && digits.startsWith("0")) canonical = `91${digits.slice(1)}`;
-  const local10 = canonical.startsWith("91") && canonical.length === 12 ? canonical.slice(2) : canonical;
+  if (!/[a-zA-Z\u0900-\u097F]/.test(trimmed)) {
+    const digits = trimmed.replace(/\D/g, "");
+    if (digits.length < 10 || digits.length > 15) return null;
+    let canonical = digits;
+    if (digits.length === 10) canonical = `91${digits}`;
+    else if (digits.length === 11 && digits.startsWith("0")) canonical = `91${digits.slice(1)}`;
+    const local10 = canonical.startsWith("91") && canonical.length === 12 ? canonical.slice(2) : canonical;
+    return {
+      key: `phone:${canonical}`,
+      isPhone: true,
+      phone: local10,
+      defaultName: `Member ${local10.slice(-4)}`
+    };
+  }
+  const cleanUser = trimmed.replace(/\s+/g, " ");
+  if (cleanUser.length < 3 || cleanUser.length > 40) return null;
   return {
-    key: `phone:${canonical}`,
-    isPhone: true,
-    phone: local10,
-    defaultName: `Member ${local10.slice(-4)}`
+    key: `user:${cleanUser.toLowerCase()}`,
+    isPhone: false,
+    phone: "",
+    defaultName: cleanUser
   };
 }
 
@@ -177,10 +189,76 @@ function isValidSixDigitPin(pin) {
   return /^\d{6}$/.test(String(pin || ""));
 }
 
+function sha256FallbackHex(ascii) {
+  const rightRotate = (value, amount) => (value >>> amount) | (value << (32 - amount));
+  const maxWord = Math.pow(2, 32);
+  let result = "";
+  const words = [];
+  const asciiBitLength = ascii.length * 8;
+  const hash = sha256FallbackHex.h || [];
+  const k = sha256FallbackHex.k || [];
+  let primeCounter = k.length;
+  const isComposite = {};
+  for (let candidate = 2; primeCounter < 64; candidate++) {
+    if (!isComposite[candidate]) {
+      for (let i = 0; i < 313; i += candidate) isComposite[i] = candidate;
+      hash[primeCounter] = (Math.pow(candidate, 0.5) * maxWord) | 0;
+      k[primeCounter++] = (Math.pow(candidate, 1 / 3) * maxWord) | 0;
+    }
+  }
+  sha256FallbackHex.h = hash.slice();
+  sha256FallbackHex.k = k.slice();
+  const h = hash.slice();
+  ascii += "\x80";
+  while ((ascii.length % 64) - 56) ascii += "\x00";
+  for (let i = 0; i < ascii.length; i++) {
+    const j = ascii.charCodeAt(i);
+    words[i >> 2] |= j << (((3 - i) % 4) * 8);
+  }
+  words[words.length] = (asciiBitLength / maxWord) | 0;
+  words[words.length] = asciiBitLength;
+  for (let j = 0; j < words.length;) {
+    const w = words.slice(j, (j += 16));
+    const oldHash = h.slice(0);
+    for (let i = 0; i < 64; i++) {
+      const w15 = w[i - 15], w2 = w[i - 2];
+      const a = h[0], e = h[4];
+      const temp1 = h[7]
+        + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25))
+        + ((e & h[5]) ^ (~e & h[6]))
+        + k[i]
+        + (w[i] = i < 16 ? w[i] : (
+          w[i - 16]
+          + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3))
+          + w[i - 7]
+          + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))
+        ) | 0);
+      const temp2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22))
+        + ((a & h[1]) ^ (a & h[2]) ^ (h[1] & h[2]));
+      h.unshift((temp1 + temp2) | 0);
+      h[4] = (h[4] + temp1) | 0;
+      h.pop();
+    }
+    for (let i = 0; i < 8; i++) h[i] = (h[i] + oldHash[i]) | 0;
+  }
+  for (let i = 0; i < 8; i++) {
+    for (let j = 3; j + 1; j--) {
+      const b = (h[i] >> (j * 8)) & 255;
+      result += (b < 16 ? "0" : "") + b.toString(16);
+    }
+  }
+  return result;
+}
+
 async function sha256Hex(text) {
-  const data = new TextEncoder().encode(text);
-  const buf = await crypto.subtle.digest("SHA-256", data);
-  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const str = String(text || "");
+  if (globalThis.crypto && globalThis.crypto.subtle && typeof globalThis.crypto.subtle.digest === "function") {
+    const data = new TextEncoder().encode(str);
+    const buf = await globalThis.crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  const utf8 = unescape(encodeURIComponent(str));
+  return sha256FallbackHex(utf8);
 }
 
 function getPinVault() {
@@ -189,7 +267,12 @@ function getPinVault() {
 }
 
 async function savePinAccount(normalizedKey, pin, googleEmail) {
-  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  const saltBytes = new Uint8Array(16);
+  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
+    globalThis.crypto.getRandomValues(saltBytes);
+  } else {
+    for (let i = 0; i < saltBytes.length; i++) saltBytes[i] = Math.floor(Math.random() * 256);
+  }
   const salt = Array.from(saltBytes).map((b) => b.toString(16).padStart(2, "0")).join("");
   const hash = await sha256Hex(`${salt}:${normalizedKey}:${pin}`);
   const vault = getPinVault();
@@ -304,9 +387,60 @@ function applyLanguage(lang) {
 }
 
 /* ===================== AUTH FLOWS ===================== */
-async function performGooglePopup() {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+const PENDING_REDIRECT_KEY = "chatmi_pending_redirect_auth_v1";
+
+function setButtonBusy(btn, busy, busyLabel) {
+  if (!btn) return;
+  if (busy) {
+    if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = busyLabel;
+  } else {
+    btn.disabled = false;
+    if (btn.dataset.origLabel) btn.textContent = btn.dataset.origLabel;
+  }
+}
+
+function formatWebAuthError(err) {
+  const code = err?.code || "";
+  const hi = state.lang === "hi";
+  if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+    return hi
+      ? "Google साइन-इन विंडो बंद हो गई। खाता पूरा करने के लिए कृपया फिर से क्लिक करें और Google अकाउंट चुनें।"
+      : "Google Sign-In window was closed. Please click again and select a Google account to finish.";
+  }
+  if (code === "auth/unauthorized-domain") {
+    return hi
+      ? "यह डोमेन Firebase Auth में Authorized Domain के रूप में नहीं जुड़ा है। कृपया Firebase Console > Authentication > Settings > Authorized domains में chatmi.in जोड़ें।"
+      : "This domain is not authorized in Firebase Auth. Please add chatmi.in in Firebase Console > Authentication > Settings > Authorized domains.";
+  }
+  if (code === "auth/network-request-failed") {
+    return hi
+      ? "इंटरनेट कनेक्शन नहीं मिल रहा है। कृपया नेटवर्क जाँचें और पुनः प्रयास करें।"
+      : "Network error. Please check your internet connection and try again.";
+  }
+  return err?.message || (hi ? "साइन-अप विफल रहा। कृपया पुनः प्रयास करें।" : "Sign-up failed. Please try again.");
+}
+
+async function performGooglePopup(redirectMeta = null) {
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  } catch (err) {
+    if (
+      err?.code === "auth/popup-blocked" ||
+      err?.code === "auth/operation-not-supported-in-this-environment"
+    ) {
+      if (redirectMeta) {
+        try {
+          sessionStorage.setItem(PENDING_REDIRECT_KEY, JSON.stringify(redirectMeta));
+        } catch {}
+      }
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 async function ensureUserBootstrap(firebaseUser) {
@@ -1395,24 +1529,54 @@ function bindEvents() {
   $("form-signup").addEventListener("submit", async (e) => {
     e.preventDefault();
     const status = $("signup-status");
+    const submitBtn = $("signup-submit-btn");
     setBanner(status, "", "");
     if (!requireFirebaseConfigured(status)) return;
     const resolved = resolveAuthIdentifier($("signup-identifier").value);
     const pin = $("signup-pin").value;
-    if (!resolved) { setBanner(status, "error", "Please enter a valid Email ID or 10-digit Mobile Number."); return; }
-    if (!isValidSixDigitPin(pin)) { setBanner(status, "error", "Please enter an exact 6-digit numeric password (0–9)."); return; }
+    if (!resolved) {
+      setBanner(
+        status,
+        "error",
+        state.lang === "hi"
+          ? "कृपया मान्य ईमेल आईडी या 10 अंकों का मोबाइल नंबर दर्ज करें।"
+          : "Please enter a valid Email ID or 10-digit Mobile Number."
+      );
+      return;
+    }
+    if (!isValidSixDigitPin(pin)) {
+      setBanner(
+        status,
+        "error",
+        state.lang === "hi"
+          ? "कृपया ठीक 6 अंकों का संख्यात्मक पासवर्ड (0–9) दर्ज करें।"
+          : "Please enter an exact 6-digit numeric password (0–9)."
+      );
+      return;
+    }
     if (!$("signup-terms").checked) {
       $("signup-terms").checked = true;
     }
 
+    const pendingMeta = {
+      displayName: resolved.defaultName,
+      phone: resolved.phone,
+      pinKey: resolved.key,
+      pin
+    };
     state.pendingSignUp = { displayName: resolved.defaultName, phone: resolved.phone };
+    setButtonBusy(submitBtn, true, state.lang === "hi" ? "खाता बन रहा है..." : "Creating Account...");
     try {
-      const user = await performGooglePopup();
-      await savePinAccount(resolved.key, pin, user.email || "");
-      showToast("Account created on ChatMI!");
+      const user = await performGooglePopup(pendingMeta);
+      if (user) {
+        await savePinAccount(resolved.key, pin, user.email || "");
+        showToast(state.lang === "hi" ? "ChatMI खाता सफलतापूर्वक बन गया!" : "Account created on ChatMI!");
+      }
     } catch (err) {
       state.pendingSignUp = null;
-      setBanner(status, "error", err.message || "Sign-up cancelled or failed.");
+      setBanner(status, "error", formatWebAuthError(err));
+    } finally {
+      setButtonBusy(submitBtn, false);
     }
   });
 
@@ -1420,24 +1584,34 @@ function bindEvents() {
   $("form-signin").addEventListener("submit", async (e) => {
     e.preventDefault();
     const status = $("signin-status");
+    const submitBtn = $("signin-submit-btn");
     setBanner(status, "", "");
     if (!requireFirebaseConfigured(status)) return;
     const resolved = resolveAuthIdentifier($("signin-identifier").value);
     const pin = $("signin-pin").value;
-    if (!resolved) { setBanner(status, "error", "Please enter a valid Email ID or 10-digit Mobile Number."); return; }
-    if (!isValidSixDigitPin(pin)) { setBanner(status, "error", "Please enter your 6-digit numeric password."); return; }
+    if (!resolved) {
+      setBanner(status, "error", state.lang === "hi" ? "कृपया मान्य ईमेल आईडी या 10 अंकों का मोबाइल नंबर दर्ज करें।" : "Please enter a valid Email ID or 10-digit Mobile Number.");
+      return;
+    }
+    if (!isValidSixDigitPin(pin)) {
+      setBanner(status, "error", state.lang === "hi" ? "कृपया अपना 6 अंकों का संख्यात्मक पासवर्ड दर्ज करें।" : "Please enter your 6-digit numeric password.");
+      return;
+    }
     if (!(await hasPinAccount(resolved.key))) {
-      setBanner(status, "error", "No account registered on this browser yet. Tap Create Account or Continue with Google.");
+      setBanner(status, "error", state.lang === "hi" ? "इस ब्राउज़र पर अभी खाता पंजीकृत नहीं है। 'नया खाता बनाएँ' या Google से लॉगिन चुनें।" : "No account registered on this browser yet. Tap Create Account or Continue with Google.");
       return;
     }
     if (!(await verifyPinAccount(resolved.key, pin))) {
-      setBanner(status, "error", "Incorrect Email/Mobile or 6-digit password. Tap Forgot Password to reset.");
+      setBanner(status, "error", state.lang === "hi" ? "ईमेल/मोबाइल नंबर या 6 अंकों का पासवर्ड गलत है।" : "Incorrect Email/Mobile or 6-digit password. Tap Forgot Password to reset.");
       return;
     }
+    setButtonBusy(submitBtn, true, state.lang === "hi" ? "लॉगिन हो रहा है..." : "Signing In...");
     try {
       await performGooglePopup();
     } catch (err) {
-      setBanner(status, "error", err.message || "Sign-in cancelled or failed.");
+      setBanner(status, "error", formatWebAuthError(err));
+    } finally {
+      setButtonBusy(submitBtn, false);
     }
   });
 
@@ -1445,31 +1619,60 @@ function bindEvents() {
   $("form-forgot").addEventListener("submit", async (e) => {
     e.preventDefault();
     const status = $("forgot-status");
+    const submitBtn = $("forgot-submit-btn");
     setBanner(status, "", "");
     if (!requireFirebaseConfigured(status)) return;
     const resolved = resolveAuthIdentifier($("forgot-identifier").value);
     const newPin = $("forgot-pin").value;
     if (!resolved) { setBanner(status, "error", "Enter your registered Email ID or 10-digit Mobile Number."); return; }
     if (!isValidSixDigitPin(newPin)) { setBanner(status, "error", "Enter a new exact 6-digit numeric password (0–9)."); return; }
+    setButtonBusy(submitBtn, true, state.lang === "hi" ? "सत्यापित हो रहा है..." : "Verifying...");
     try {
-      const user = await performGooglePopup();
-      await savePinAccount(resolved.key, newPin, user.email || "");
-      setBanner(status, "success", "New 6-digit password saved! Signed in.");
+      const user = await performGooglePopup({ pinKey: resolved.key, pin: newPin });
+      if (user) {
+        await savePinAccount(resolved.key, newPin, user.email || "");
+        setBanner(status, "success", "New 6-digit password saved! Signed in.");
+      }
     } catch (err) {
-      setBanner(status, "error", err.message || "Verification failed.");
+      setBanner(status, "error", formatWebAuthError(err));
+    } finally {
+      setButtonBusy(submitBtn, false);
     }
   });
 
   // Direct Google Sign-In / Sign-Up buttons
   [$("google-signin-btn"), $("google-signup-btn")].forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const status = btn.id === "google-signin-btn" ? $("signin-status") : $("signup-status");
+      const isSignUpBtn = btn.id === "google-signup-btn";
+      const status = isSignUpBtn ? $("signup-status") : $("signin-status");
       setBanner(status, "", "");
       if (!requireFirebaseConfigured(status)) return;
+      let pendingMeta = null;
+      if (isSignUpBtn) {
+        if (!$("signup-terms").checked) $("signup-terms").checked = true;
+        const optResolved = resolveAuthIdentifier($("signup-identifier").value);
+        const optPin = $("signup-pin").value;
+        if (optResolved) {
+          state.pendingSignUp = { displayName: optResolved.defaultName, phone: optResolved.phone };
+          pendingMeta = {
+            displayName: optResolved.defaultName,
+            phone: optResolved.phone,
+            pinKey: isValidSixDigitPin(optPin) ? optResolved.key : null,
+            pin: isValidSixDigitPin(optPin) ? optPin : null
+          };
+        }
+      }
+      setButtonBusy(btn, true, state.lang === "hi" ? "Google से जुड़ रहा है..." : "Connecting with Google...");
       try {
-        await performGooglePopup();
+        const user = await performGooglePopup(pendingMeta);
+        if (user && pendingMeta?.pinKey && pendingMeta?.pin) {
+          await savePinAccount(pendingMeta.pinKey, pendingMeta.pin, user.email || "");
+        }
       } catch (err) {
-        setBanner(status, "error", err.message || "Google Sign-In failed.");
+        state.pendingSignUp = null;
+        setBanner(status, "error", formatWebAuthError(err));
+      } finally {
+        setButtonBusy(btn, false);
       }
     });
   });
@@ -1706,6 +1909,27 @@ renderAndroidDownloadBanner();
 bindEvents();
 
 if (auth) {
+  getRedirectResult(auth)
+    .then(async (res) => {
+      const raw = sessionStorage.getItem(PENDING_REDIRECT_KEY);
+      sessionStorage.removeItem(PENDING_REDIRECT_KEY);
+      if (res?.user && raw) {
+        try {
+          const meta = JSON.parse(raw);
+          if (meta.displayName || meta.phone) {
+            state.pendingSignUp = { displayName: meta.displayName, phone: meta.phone };
+          }
+          if (meta.pinKey && meta.pin) {
+            await savePinAccount(meta.pinKey, meta.pin, res.user.email || "");
+          }
+        } catch {}
+      }
+    })
+    .catch((err) => {
+      sessionStorage.removeItem(PENDING_REDIRECT_KEY);
+      setBanner($("signup-status"), "error", formatWebAuthError(err));
+    });
+
   onAuthStateChanged(auth, async (user) => {
     state.user = user;
     if (!user) {

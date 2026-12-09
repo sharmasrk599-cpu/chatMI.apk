@@ -71,6 +71,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,8 +102,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.auth.LocalPinAuthStore
 import com.example.auth.PendingSignUpHolder
+import com.example.auth.PendingSignUpProfile
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.isValidSixDigitPin
+import com.example.auth.normalizeAsciiDigits
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.recoverAndResetSixDigitPin
 import com.example.auth.resolveAuthIdentifier
@@ -112,12 +115,20 @@ import com.example.data.TermsAcceptanceState
 import com.example.data.TermsAndConditionsStore
 import com.example.i18n.stringsFor
 import com.example.ui.components.TermsAndConditionsDialog
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class AuthMode {
     SIGN_IN,
     SIGN_UP,
     FORGOT
+}
+
+private enum class ActiveAuthAction {
+    NONE,
+    PRIMARY,
+    GOOGLE
 }
 
 private const val GOOGLE_ACCOUNT_RECOVERY_URL = "https://accounts.google.com/signin/recovery"
@@ -141,10 +152,13 @@ fun AuthScreen(
 
     var authMode by remember { mutableStateOf(AuthMode.SIGN_IN) }
     var isLoading by remember { mutableStateOf(false) }
-    var isAutoChecking by remember { mutableStateOf(true) }
+    var activeAuthAction by remember { mutableStateOf(ActiveAuthAction.NONE) }
+    var autoSignInJob by remember { mutableStateOf<Job?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorEventId by remember { mutableIntStateOf(0) }
     var successMessage by remember { mutableStateOf<String?>(null) }
-    var acceptedTerms by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    var acceptedTerms by remember { mutableStateOf(true) }
     LaunchedEffect(termsState.isCurrentVersionAccepted) {
         if (termsState.isCurrentVersionAccepted) {
             acceptedTerms = true
@@ -154,20 +168,41 @@ fun AuthScreen(
     var pendingAfterTerms by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
 
-    // Sign In fields: Email ID or Mobile Number + 6-digit numeric password
+    // Sign In fields: Username, Email ID, or Mobile Number + 6-digit numeric password
     var signInIdentifier by remember { mutableStateOf("") }
     var signInPin by remember { mutableStateOf("") }
     var showSignInPin by remember { mutableStateOf(false) }
+    var signInIdentifierError by remember { mutableStateOf<String?>(null) }
+    var signInPinError by remember { mutableStateOf<String?>(null) }
 
-    // Sign Up fields: ONLY Email ID or Mobile Number + 6-digit numeric password
+    // Sign Up fields: ONLY Username/Email/Mobile + 6-digit numeric password
     var signUpIdentifier by remember { mutableStateOf("") }
     var signUpPin by remember { mutableStateOf("") }
     var showSignUpPin by remember { mutableStateOf(false) }
+    var signUpIdentifierError by remember { mutableStateOf<String?>(null) }
+    var signUpPinError by remember { mutableStateOf<String?>(null) }
 
     // Forgot Password / Account Recovery fields
     var forgotIdentifier by remember { mutableStateOf("") }
     var forgotNewPin by remember { mutableStateOf("") }
     var showForgotNewPin by remember { mutableStateOf(false) }
+
+    fun reportError(message: String) {
+        errorMessage = message
+        errorEventId++
+    }
+
+    fun clearFieldErrors() {
+        signInIdentifierError = null
+        signInPinError = null
+        signUpIdentifierError = null
+        signUpPinError = null
+    }
+
+    fun cancelAutoSignIn() {
+        autoSignInJob?.cancel()
+        autoSignInJob = null
+    }
 
     if (showPrivacyPolicy) {
         BackHandler { showPrivacyPolicy = false }
@@ -186,22 +221,29 @@ fun AuthScreen(
             authMode = AuthMode.SIGN_IN
             errorMessage = null
             successMessage = null
+            clearFieldErrors()
         }
     }
 
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
+        autoSignInJob = attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
             onAuthSuccess = {
-                isAutoChecking = false
+                autoSignInJob = null
                 onAuthSuccess()
             },
             onUnauthenticated = {
-                isAutoChecking = false
+                autoSignInJob = null
             },
             scope = scope
         )
+    }
+
+    LaunchedEffect(errorEventId) {
+        if (errorEventId > 0 && errorMessage != null && scrollState.maxValue > 0) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
     }
 
     fun launchExternalUrl(url: String, fallbackMsg: String) {
@@ -243,11 +285,10 @@ fun AuthScreen(
     fun ensureTermsAccepted(onContinue: () -> Unit): Boolean {
         if (!acceptedTerms) {
             pendingAfterTerms = onContinue
-            errorMessage = if (isHindi) {
-                "आगे बढ़ने के लिए नियम एवं शर्तें स्वीकार करें।"
-            } else {
-                "Please accept the Terms & Conditions to continue."
-            }
+            reportError(
+                if (isHindi) "आगे बढ़ने के लिए नियम एवं शर्तें स्वीकार करें।"
+                else "Please accept the Terms & Conditions to continue."
+            )
             showTermsDialog = true
             return false
         }
@@ -255,10 +296,13 @@ fun AuthScreen(
     }
 
     fun executePinSignIn() {
+        cancelAutoSignIn()
         dismissKeyboard()
         errorMessage = null
         successMessage = null
+        clearFieldErrors()
         isLoading = true
+        activeAuthAction = ActiveAuthAction.PRIMARY
         scope.launch { termsStore.recordAcceptance() }
         signInWithEmailOrPhone(
             context = context,
@@ -269,38 +313,47 @@ fun AuthScreen(
             isHindi = isHindi,
             onAuthSuccess = {
                 isLoading = false
+                activeAuthAction = ActiveAuthAction.NONE
                 onAuthSuccess()
             },
             onAuthError = { msg ->
                 isLoading = false
-                errorMessage = msg
+                activeAuthAction = ActiveAuthAction.NONE
+                reportError(msg)
             },
             onAuthCancelled = {
                 isLoading = false
-                errorMessage = cancelledFeedbackMessage()
+                activeAuthAction = ActiveAuthAction.NONE
+                reportError(cancelledFeedbackMessage())
             },
             scope = scope
         )
     }
 
     fun startPinSignIn() {
+        cancelAutoSignIn()
         dismissKeyboard()
         errorMessage = null
         successMessage = null
+        clearFieldErrors()
         if (resolveAuthIdentifier(signInIdentifier) == null) {
-            errorMessage = if (isHindi) {
-                "कृपया मान्य ईमेल आईडी या 10 अंकों का मोबाइल नंबर दर्ज करें।"
+            val msg = if (isHindi) {
+                "कृपया मान्य यूज़रनेम, ईमेल आईडी या 10 अंकों का मोबाइल नंबर दर्ज करें।"
             } else {
-                "Please enter a valid Email ID or 10-digit Mobile Number."
+                "Please enter a valid Username, Email ID, or 10-digit Mobile Number."
             }
+            signInIdentifierError = msg
+            reportError(msg)
             return
         }
         if (!isValidSixDigitPin(signInPin)) {
-            errorMessage = if (isHindi) {
+            val msg = if (isHindi) {
                 "कृपया अपना 6 अंकों का संख्यात्मक पासवर्ड दर्ज करें।"
             } else {
                 "Please enter your 6-digit numeric password."
             }
+            signInPinError = msg
+            reportError(msg)
             return
         }
         if (!ensureTermsAccepted { executePinSignIn() }) return
@@ -308,10 +361,13 @@ fun AuthScreen(
     }
 
     fun executePinSignUp() {
+        cancelAutoSignIn()
         dismissKeyboard()
         errorMessage = null
         successMessage = null
+        clearFieldErrors()
         isLoading = true
+        activeAuthAction = ActiveAuthAction.PRIMARY
         scope.launch { termsStore.recordAcceptance() }
         signUpWithEmailOrPhone(
             context = context,
@@ -323,80 +379,138 @@ fun AuthScreen(
             isHindi = isHindi,
             onAuthSuccess = {
                 isLoading = false
+                activeAuthAction = ActiveAuthAction.NONE
                 onAuthSuccess()
             },
             onAuthError = { msg ->
                 isLoading = false
-                errorMessage = msg
+                activeAuthAction = ActiveAuthAction.NONE
+                reportError(msg)
             },
             onAuthCancelled = {
                 isLoading = false
-                errorMessage = cancelledFeedbackMessage()
+                activeAuthAction = ActiveAuthAction.NONE
+                reportError(cancelledFeedbackMessage())
             },
             scope = scope
         )
     }
 
     fun startPinSignUp() {
+        cancelAutoSignIn()
         dismissKeyboard()
         errorMessage = null
         successMessage = null
+        clearFieldErrors()
         if (resolveAuthIdentifier(signUpIdentifier) == null) {
-            errorMessage = if (isHindi) {
-                "कृपया मान्य ईमेल आईडी या 10 अंकों का मोबाइल नंबर दर्ज करें।"
-            } else {
-                "Please enter a valid Email ID or 10-digit Mobile Number."
+            val trimmed = signUpIdentifier.trim()
+            val msg = when {
+                trimmed.isEmpty() -> if (isHindi) {
+                    "कृपया अपना यूज़रनेम, ईमेल आईडी या 10 अंकों का मोबाइल नंबर दर्ज करें।"
+                } else {
+                    "Please enter your Username, Email ID, or 10-digit Mobile Number."
+                }
+                trimmed.contains("@") -> if (isHindi) {
+                    "कृपया सही ईमेल आईडी दर्ज करें (जैसे name@gmail.com)।"
+                } else {
+                    "Please enter a valid Email ID (e.g. name@gmail.com)."
+                }
+                !trimmed.any { it.isLetter() } -> if (isHindi) {
+                    "कृपया पूरा 10 अंकों का मोबाइल नंबर दर्ज करें।"
+                } else {
+                    "Please enter a complete 10-digit Mobile Number."
+                }
+                else -> if (isHindi) {
+                    "यूज़रनेम कम से कम 3 अक्षरों का होना चाहिए।"
+                } else {
+                    "Username must be at least 3 characters long."
+                }
             }
+            signUpIdentifierError = msg
+            reportError(msg)
             return
         }
         if (!isValidSixDigitPin(signUpPin)) {
-            errorMessage = if (isHindi) {
-                "कृपया ठीक 6 अंकों का संख्यात्मक पासवर्ड (0–9) दर्ज करें।"
+            val msg = if (isHindi) {
+                "कृपया ठीक 6 अंकों का संख्यात्मक पासवर्ड (0–9) दर्ज करें। अभी ${signUpPin.length}/6 अंक हैं।"
             } else {
-                "Please enter an exact 6-digit numeric password (0–9)."
+                "Please enter an exact 6-digit numeric password (0–9). Currently ${signUpPin.length}/6 digits."
             }
+            signUpPinError = msg
+            reportError(msg)
             return
         }
         if (!ensureTermsAccepted { executePinSignUp() }) return
         executePinSignUp()
     }
 
-    fun executeGoogleAuthentication() {
+    fun executeGoogleAuthentication(fromSignUpTab: Boolean = false) {
+        cancelAutoSignIn()
         dismissKeyboard()
-        PendingSignUpHolder.clear()
+        clearFieldErrors()
+        val optionalResolved = if (fromSignUpTab) resolveAuthIdentifier(signUpIdentifier) else null
+        val optionalPin = if (fromSignUpTab) normalizeAsciiDigits(signUpPin).takeIf { it.length == 6 } else null
+        if (optionalResolved != null) {
+            PendingSignUpHolder.save(
+                PendingSignUpProfile(
+                    displayName = optionalResolved.defaultDisplayName,
+                    countryCode = "+91",
+                    phoneNumber = optionalResolved.normalizedPhone,
+                    about = "",
+                    language = language
+                )
+            )
+        } else {
+            PendingSignUpHolder.clear()
+        }
         errorMessage = null
         successMessage = null
         isLoading = true
+        activeAuthAction = ActiveAuthAction.GOOGLE
         scope.launch { termsStore.recordAcceptance() }
         onGoogleSignInClicked(
             context = context,
             credentialManager = credentialManager,
             onAuthSuccess = {
                 isLoading = false
+                activeAuthAction = ActiveAuthAction.NONE
                 onAuthSuccess()
             },
             onAuthError = { msg ->
                 isLoading = false
+                activeAuthAction = ActiveAuthAction.NONE
                 PendingSignUpHolder.clear()
-                errorMessage = msg
+                reportError(msg)
             },
             scope = scope,
             onAuthCancelled = {
                 isLoading = false
+                activeAuthAction = ActiveAuthAction.NONE
                 PendingSignUpHolder.clear()
-                errorMessage = cancelledFeedbackMessage()
+                reportError(cancelledFeedbackMessage())
             },
-            isHindi = isHindi
+            isHindi = isHindi,
+            onPostSignInPersist = { user ->
+                if (optionalResolved != null && optionalPin != null) {
+                    pinStore.savePinAccount(
+                        normalizedIdentifier = optionalResolved.normalizedKey,
+                        sixDigitPin = optionalPin,
+                        linkedGoogleEmail = user?.email.orEmpty()
+                    )
+                }
+            }
         )
     }
 
-    fun startGoogleAuthentication() {
+    fun startGoogleAuthentication(fromSignUpTab: Boolean = false) {
+        cancelAutoSignIn()
         dismissKeyboard()
-        if (!ensureTermsAccepted { executeGoogleAuthentication() }) return
-        executeGoogleAuthentication()
+        if (!ensureTermsAccepted { executeGoogleAuthentication(fromSignUpTab = fromSignUpTab) }) return
+        executeGoogleAuthentication(fromSignUpTab = fromSignUpTab)
     }
 
     fun startPinRecovery() {
+        cancelAutoSignIn()
         dismissKeyboard()
         errorMessage = null
         successMessage = null
@@ -417,6 +531,7 @@ fun AuthScreen(
             return
         }
         isLoading = true
+        activeAuthAction = ActiveAuthAction.PRIMARY
         recoverAndResetSixDigitPin(
             context = context,
             credentialManager = credentialManager,
@@ -426,15 +541,18 @@ fun AuthScreen(
             isHindi = isHindi,
             onSuccess = { msg ->
                 isLoading = false
+                activeAuthAction = ActiveAuthAction.NONE
                 successMessage = msg
                 onAuthSuccess()
             },
             onError = { msg ->
                 isLoading = false
+                activeAuthAction = ActiveAuthAction.NONE
                 errorMessage = msg
             },
             onCancelled = {
                 isLoading = false
+                activeAuthAction = ActiveAuthAction.NONE
                 errorMessage = cancelledFeedbackMessage()
             },
             scope = scope
@@ -460,7 +578,7 @@ fun AuthScreen(
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -623,6 +741,7 @@ fun AuthScreen(
                             tag = "auth_tab_signin",
                             modifier = Modifier.weight(1f)
                         ) {
+                            cancelAutoSignIn()
                             authMode = AuthMode.SIGN_IN
                             errorMessage = null
                             successMessage = null
@@ -634,6 +753,7 @@ fun AuthScreen(
                             tag = "auth_tab_signup",
                             modifier = Modifier.weight(1f)
                         ) {
+                            cancelAutoSignIn()
                             authMode = AuthMode.SIGN_UP
                             errorMessage = null
                             successMessage = null
@@ -645,6 +765,7 @@ fun AuthScreen(
                             tag = "auth_tab_forgot",
                             modifier = Modifier.weight(1f)
                         ) {
+                            cancelAutoSignIn()
                             authMode = AuthMode.FORGOT
                             errorMessage = null
                             successMessage = null
@@ -680,14 +801,17 @@ fun AuthScreen(
                                         value = signInIdentifier,
                                         onValueChange = {
                                             signInIdentifier = it.take(160)
+                                            signInIdentifierError = null
                                             errorMessage = null
                                         },
-                                        label = { Text(if (isHindi) "ईमेल आईडी या मोबाइल नंबर" else "Email ID or Mobile Number") },
+                                        label = { Text(if (isHindi) "यूज़रनेम, ईमेल या मोबाइल नंबर" else "Username, Email ID, or Mobile") },
                                         placeholder = { Text(if (isHindi) "name@gmail.com या 9876543210" else "name@gmail.com or 9876543210") },
                                         leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                                        isError = signInIdentifierError != null,
+                                        supportingText = signInIdentifierError?.let { err -> { Text(err) } },
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Email,
+                                            keyboardType = KeyboardType.Text,
                                             imeAction = ImeAction.Next
                                         ),
                                         modifier = Modifier
@@ -698,12 +822,14 @@ fun AuthScreen(
                                     OutlinedTextField(
                                         value = signInPin,
                                         onValueChange = { raw ->
-                                            signInPin = raw.filter { it.isDigit() }.take(6)
+                                            signInPin = normalizeAsciiDigits(raw).take(6)
+                                            signInPinError = null
                                             errorMessage = null
                                         },
                                         label = { Text(if (isHindi) "6 अंकों का पासवर्ड" else "6-Digit Numeric Password") },
                                         placeholder = { Text("••••••") },
                                         leadingIcon = { Icon(Icons.Default.Key, contentDescription = null) },
+                                        isError = signInPinError != null,
                                         trailingIcon = {
                                             IconButton(onClick = { showSignInPin = !showSignInPin }) {
                                                 Icon(
@@ -714,7 +840,7 @@ fun AuthScreen(
                                         },
                                         supportingText = {
                                             Text(
-                                                text = if (isHindi) "${signInPin.length}/6 अंक (केवल 0–9 संख्या)" else "${signInPin.length}/6 digits (numbers 0–9 only)"
+                                                text = signInPinError ?: if (isHindi) "${signInPin.length}/6 अंक (केवल 0–9 संख्या)" else "${signInPin.length}/6 digits (numbers 0–9 only)"
                                             )
                                         },
                                         visualTransformation = if (showSignInPin) VisualTransformation.None else PasswordVisualTransformation(),
@@ -749,7 +875,7 @@ fun AuthScreen(
 
                                     Button(
                                         onClick = { startPinSignIn() },
-                                        enabled = !isLoading && !isAutoChecking,
+                                        enabled = !isLoading,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(52.dp)
@@ -759,20 +885,14 @@ fun AuthScreen(
                                             containerColor = MaterialTheme.colorScheme.primary
                                         )
                                     ) {
-                                        if (isLoading || isAutoChecking) {
+                                        if (isLoading && activeAuthAction == ActiveAuthAction.PRIMARY) {
                                             CircularProgressIndicator(
                                                 modifier = Modifier.size(20.dp),
                                                 color = MaterialTheme.colorScheme.onPrimary,
                                                 strokeWidth = 2.5.dp
                                             )
                                             Spacer(modifier = Modifier.width(10.dp))
-                                            Text(
-                                                if (isAutoChecking) {
-                                                    if (isHindi) "सेशन जाँचा जा रहा है..." else "Checking session..."
-                                                } else {
-                                                    if (isHindi) "लॉगिन हो रहा है..." else "Signing in..."
-                                                }
-                                            )
+                                            Text(if (isHindi) "लॉगिन हो रहा है..." else "Signing in...")
                                         } else {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.Login,
@@ -803,25 +923,38 @@ fun AuthScreen(
                                     }
 
                                     OutlinedButton(
-                                        onClick = { startGoogleAuthentication() },
-                                        enabled = !isLoading && !isAutoChecking,
+                                        onClick = { startGoogleAuthentication(fromSignUpTab = false) },
+                                        enabled = !isLoading,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(50.dp)
                                             .testTag("google_sign_in_button"),
                                         shape = RoundedCornerShape(14.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.VerifiedUser,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            text = strings.signInWithGoogle,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        if (isLoading && activeAuthAction == ActiveAuthAction.GOOGLE) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = if (isHindi) "Google से जुड़ रहा है..." else "Connecting with Google...",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Default.VerifiedUser,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = strings.signInWithGoogle,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -849,14 +982,17 @@ fun AuthScreen(
                                         value = signUpIdentifier,
                                         onValueChange = {
                                             signUpIdentifier = it.take(160)
+                                            signUpIdentifierError = null
                                             errorMessage = null
                                         },
-                                        label = { Text(if (isHindi) "यूज़रनेम (ईमेल आईडी या मोबाइल नंबर) *" else "Username (Email ID or Mobile Number) *") },
+                                        label = { Text(if (isHindi) "यूज़रनेम, ईमेल या मोबाइल नंबर *" else "Username, Email ID, or Mobile *") },
                                         placeholder = { Text(if (isHindi) "name@gmail.com या 9876543210" else "name@gmail.com or 9876543210") },
                                         leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                                        isError = signUpIdentifierError != null,
+                                        supportingText = signUpIdentifierError?.let { err -> { Text(err) } },
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Email,
+                                            keyboardType = KeyboardType.Text,
                                             imeAction = ImeAction.Next
                                         ),
                                         modifier = Modifier
@@ -867,12 +1003,14 @@ fun AuthScreen(
                                     OutlinedTextField(
                                         value = signUpPin,
                                         onValueChange = { raw ->
-                                            signUpPin = raw.filter { it.isDigit() }.take(6)
+                                            signUpPin = normalizeAsciiDigits(raw).take(6)
+                                            signUpPinError = null
                                             errorMessage = null
                                         },
                                         label = { Text(if (isHindi) "6 अंकों का पासवर्ड (केवल संख्या) *" else "6-Digit Numeric Password *") },
                                         placeholder = { Text("••••••") },
                                         leadingIcon = { Icon(Icons.Default.Key, contentDescription = null) },
+                                        isError = signUpPinError != null,
                                         trailingIcon = {
                                             IconButton(onClick = { showSignUpPin = !showSignUpPin }) {
                                                 Icon(
@@ -883,7 +1021,16 @@ fun AuthScreen(
                                         },
                                         supportingText = {
                                             Text(
-                                                text = if (isHindi) "${signUpPin.length}/6 अंक (केवल 0–9 संख्या)" else "${signUpPin.length}/6 digits (numbers 0–9 only)"
+                                                text = signUpPinError ?: if (signUpPin.length == 6) {
+                                                    if (isHindi) "✓ 6 अंकों का पासवर्ड तैयार है" else "✓ 6-digit password ready"
+                                                } else {
+                                                    if (isHindi) "${signUpPin.length}/6 अंक (केवल 0–9 संख्या)" else "${signUpPin.length}/6 digits (numbers 0–9 only)"
+                                                },
+                                                color = when {
+                                                    signUpPinError != null -> MaterialTheme.colorScheme.error
+                                                    signUpPin.length == 6 -> MaterialTheme.colorScheme.primary
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
                                             )
                                         },
                                         visualTransformation = if (showSignUpPin) VisualTransformation.None else PasswordVisualTransformation(),
@@ -918,14 +1065,14 @@ fun AuthScreen(
 
                                     Button(
                                         onClick = { startPinSignUp() },
-                                        enabled = !isLoading && !isAutoChecking,
+                                        enabled = !isLoading,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(52.dp)
                                             .testTag("signup_create_account_button"),
                                         shape = RoundedCornerShape(14.dp)
                                     ) {
-                                        if (isLoading) {
+                                        if (isLoading && activeAuthAction == ActiveAuthAction.PRIMARY) {
                                             CircularProgressIndicator(
                                                 modifier = Modifier.size(20.dp),
                                                 color = MaterialTheme.colorScheme.onPrimary,
@@ -963,25 +1110,38 @@ fun AuthScreen(
                                     }
 
                                     OutlinedButton(
-                                        onClick = { startGoogleAuthentication() },
-                                        enabled = !isLoading && !isAutoChecking,
+                                        onClick = { startGoogleAuthentication(fromSignUpTab = true) },
+                                        enabled = !isLoading,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(50.dp)
                                             .testTag("signup_google_button"),
                                         shape = RoundedCornerShape(14.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.VerifiedUser,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            text = if (isHindi) "Google से साइन अप करें" else "Sign Up with Google",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        if (isLoading && activeAuthAction == ActiveAuthAction.GOOGLE) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = if (isHindi) "Google से साइन अप हो रहा है..." else "Signing up with Google...",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Default.VerifiedUser,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = if (isHindi) "Google से साइन अप करें" else "Sign Up with Google",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1046,7 +1206,7 @@ fun AuthScreen(
                                     OutlinedTextField(
                                         value = forgotNewPin,
                                         onValueChange = { raw ->
-                                            forgotNewPin = raw.filter { it.isDigit() }.take(6)
+                                            forgotNewPin = normalizeAsciiDigits(raw).take(6)
                                             errorMessage = null
                                             successMessage = null
                                         },
@@ -1087,7 +1247,7 @@ fun AuthScreen(
 
                                     Button(
                                         onClick = { startPinRecovery() },
-                                        enabled = !isLoading && !isAutoChecking,
+                                        enabled = !isLoading,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(50.dp)
@@ -1234,7 +1394,13 @@ fun AuthScreen(
                 scope.launch { termsStore.recordAcceptance() }
                 val action = pendingAfterTerms
                 pendingAfterTerms = null
-                action?.invoke()
+                if (action != null) {
+                    scope.launch {
+                        // Let AlertDialog dismiss so Activity regains focus before Credential Manager opens
+                        delay(220L)
+                        action.invoke()
+                    }
+                }
             },
             onDismiss = {
                 pendingAfterTerms = null
