@@ -90,6 +90,93 @@ const STRINGS = {
   }
 };
 
+const TERMS_CLAUSES = [
+  {
+    number: 1,
+    titleEn: "Acceptance of Terms & Eligibility",
+    bodyEn: "By creating an account, signing in, or using ChatMI (Made in India Social Group & Messaging Platform at chatmi.in), you agree to be legally bound by these Terms & Conditions and our Privacy Policy. You must be at least 13 years old (or have verifiable parental/guardian consent as required under India's Digital Personal Data Protection Act) to use ChatMI.",
+    titleHi: "नियमों की स्वीकृति और पात्रता",
+    bodyHi: "ChatMI (Made in India सोशल ग्रुप और मैसेजिंग प्लेटफ़ॉर्म — chatmi.in) पर अकाउंट बनाने, साइन-इन करने या इसका उपयोग करने से आप इन नियम व शर्तों और प्राइवेसी पॉलिसी से सहमत होते हैं। सेवा उपयोग करने के लिए आपकी आयु कम से कम 13 वर्ष (या भारतीय DPDP अधिनियम के अनुसार अभिभावक की सहमति) होनी चाहिए।"
+  },
+  {
+    number: 2,
+    titleEn: "Account Registration & Security",
+    bodyEn: "ChatMI authenticates users securely via Google Sign-In. You are responsible for maintaining the confidentiality of your Google account, 6-digit access PIN, and device access, providing accurate profile information (display name, optional phone number, and profile photo), and all activity conducted through your account.",
+    titleHi: "अकाउंट पंजीकरण और सुरक्षा",
+    bodyHi: "ChatMI सुरक्षित Google Sign-In द्वारा उपयोगकर्ताओं को प्रमाणित करता है। अपने Google अकाउंट, 6 अंकों के पासवर्ड, डिवाइस सुरक्षा, सही प्रोफ़ाइल जानकारी (नाम, वैकल्पिक मोबाइल नंबर, प्रोफ़ाइल फ़ोटो) और अपने अकाउंट से की जाने वाली सभी गतिविधियों की ज़िम्मेदारी आपकी होगी।"
+  },
+  {
+    number: 3,
+    titleEn: "User-Generated Content (UGC) & License",
+    bodyEn: "You retain full ownership of all text posts, announcements, images, videos, audio clips, and documents you share on ChatMI. By posting content in a group or direct chat, you grant ChatMI a limited, non-exclusive, revocable license solely to store, transmit, display, and deliver that content to authorized group members.",
+    titleHi: "यूज़र कंटेंट (UGC) और अधिकार",
+    bodyHi: "ChatMI पर आपके द्वारा साझा की गई सभी पोस्ट, घोषणाएँ, फ़ोटो, वीडियो, ऑडियो और दस्तावेज़ों का स्वामित्व आपके पास ही रहता है। ग्रुप या चैट में कंटेंट पोस्ट करके आप ChatMI को केवल अधिकृत सदस्यों तक उसे सुरक्षित रूप से पहुँचाने और दिखाने की सीमित अनुमति देते हैं।"
+  },
+  {
+    number: 4,
+    titleEn: "Community Standards & Zero-Tolerance Policy",
+    bodyEn: "ChatMI enforces strict zero tolerance for objectionable content and abusive behavior. You must NOT post, share, or broadcast: (a) hate speech, harassment, bullying, threats, or defamation; (b) pornography, sexually explicit material, or child exploitation (CSAM); (c) fraud, phishing links, malware, spam, or pyramid schemes; (d) fake news inciting violence or unlawful acts; or (e) impersonation of any person or organization.",
+    titleHi: "कम्युनिटी गाइडलाइंस और ज़ीरो-टॉलरेंस नीति",
+    bodyHi: "ChatMI में आपत्तिजनक सामग्री और दुर्व्यवहार के प्रति सख्त ज़ीरो-टॉलरेंस नीति लागू है। आप निम्न सामग्री पोस्ट या शेयर नहीं कर सकते: (a) नफ़रत फैलाने वाले संदेश, उत्पीड़न, धमकी या मानहानि; (b) अश्लील या अवैध सामग्री; (c) धोखाधड़ी, फ़िशिंग लिंक, मालवेयर या स्पैम; (d) हिंसा भड़काने वाली अफवाहें; या (e) किसी अन्य व्यक्ति/संस्था की नकल।"
+  },
+  {
+    number: 5,
+    titleEn: "Private Groups, Invite Codes & QR Access",
+    bodyEn: "Groups on ChatMI are private and invite-only. Group Owners and Admins are responsible for managing invite codes, QR codes, posting permissions, member approvals, and enforcing group rules. Sharing private group invite links publicly without admin consent is prohibited.",
+    titleHi: "प्राइवेट ग्रुप, इनवाइट कोड और QR एक्सेस",
+    bodyHi: "ChatMI के ग्रुप प्राइवेट और इनवाइट-ओनली होते हैं। ग्रुप के एडमिन और ओनर इनवाइट कोड, QR कोड, पोस्टिंग अनुमतियों और सदस्यों के अनुशासन के प्रबंधन के लिए उत्तरदायी हैं। एडमिन की अनुमति के बिना प्राइवेट ग्रुप का इनवाइट लिंक सार्वजनिक रूप से शेयर करना वर्जित है।"
+  },
+  {
+    number: 6,
+    titleEn: "HD Video Calling & Audio Conduct",
+    bodyEn: "HD Video Calling requires your runtime permission for Camera and Microphone. You agree to behave respectfully during video/audio calls, refrain from recording or broadcasting participants without their explicit consent, and comply with all applicable privacy laws.",
+    titleHi: "HD वीडियो कॉलिंग और ऑडियो आचरण",
+    bodyHi: "HD वीडियो कॉल के लिए कैमरा और माइक्रोफ़ोन की अनुमति आवश्यक है। वीडियो या ऑडियो कॉल के दौरान सम्मानजनक व्यवहार करना, अन्य प्रतिभागियों की स्पष्ट अनुमति के बिना रिकॉर्डिंग न करना और सभी गोपनीयता कानूनों का पालन करना अनिवार्य है।"
+  },
+  {
+    number: 7,
+    titleEn: "Cloud Backup & Selected Post Deletion",
+    bodyEn: "If you connect your Gmail Google Drive in the ChatMI mobile app, ChatMI stores backups of your posts exclusively in your personal 'ChatMI Posts Backup' folder using the restricted drive.file scope—ChatMI never accesses your other Drive files. Within groups, only explicitly selected posts that you own (or moderate) can be deleted after confirmation.",
+    titleHi: "क्लाउड बैकअप और सेलेक्टेड पोस्ट डिलीशन",
+    bodyHi: "यदि आप ChatMI मोबाइल ऐप में अपना Gmail Google Drive कनेक्ट करते हैं, तो ChatMI केवल सीमित drive.file अनुमति के तहत आपके व्यक्तिगत 'ChatMI Posts Backup' फ़ोल्डर में पोस्ट सेव करता है और आपकी अन्य Drive फ़ाइलों तक कभी नहीं पहुँचता। ग्रुप में केवल आपके द्वारा स्पष्ट रूप से चुनी गई पोस्ट्स ही कन्फर्मेशन के बाद डिलीट होंगी।"
+  },
+  {
+    number: 8,
+    titleEn: "Phone Contacts & Invitations Privacy",
+    bodyEn: "Access to your phonebook contacts is strictly optional and used on-device to help you find registered ChatMI members, add them to groups, or send SMS/share invitations initiated by you. Your contact list is never sold or shared with third-party advertisers.",
+    titleHi: "फ़ोन कॉन्टैक्ट्स और इनविटेशन गोपनीयता",
+    bodyHi: "आपके फ़ोन कॉन्टैक्ट्स की अनुमति पूरी तरह वैकल्पिक है और केवल आपके डिवाइस पर ChatMI सदस्यों को खोजने, ग्रुप में जोड़ने या आपकी इच्छा से SMS/लिंक इनवाइट भेजने के लिए उपयोग की जाती है। आपकी कॉन्टैक्ट लिस्ट कभी भी किसी थर्ड-पार्टी विज्ञापनदाता को नहीं बेची जाती।"
+  },
+  {
+    number: 9,
+    titleEn: "Intellectual Property Rights",
+    bodyEn: "You must only share documents, videos, audio files, and images that you own or have legal permission to distribute. Repeated copyright or trademark infringement will result in content removal and permanent account suspension.",
+    titleHi: "बौद्धिक संपदा (कॉपीराइट) अधिकार",
+    bodyHi: "कृपया केवल वही दस्तावेज़, वीडियो, ऑडियो और फ़ोटो साझा करें जिनका स्वामित्व या कानूनी अधिकार आपके पास है। कॉपीराइट या ट्रेडमार्क के बार-बार उल्लंघन पर कंटेंट हटाया जाएगा और अकाउंट स्थायी रूप से निलंबित किया जा सकता है।"
+  },
+  {
+    number: 10,
+    titleEn: "Content Moderation, Reporting & Blocking",
+    bodyEn: "Every member can immediately block abusive users or report any violating post via the in-app Report button. Group Moderators, Group Admins, and Platform Administrators review reports promptly and may remove offending posts, revoke group access, or suspend violating accounts within 24 hours.",
+    titleHi: "कंटेंट मॉडरेशन, रिपोर्टिंग और ब्लॉकिंग",
+    bodyHi: "प्रत्येक सदस्य इन-ऐप Report बटन से किसी भी आपत्तिजनक पोस्ट की शिकायत कर सकता है और किसी भी यूज़र को तुरंत Block कर सकता है। एडमिन और मॉडरेटर शिकायतों की समीक्षा कर 24 घंटे के भीतर आपत्तिजनक कंटेंट हटाने या अकाउंट निलंबित करने की कार्रवाई कर सकते हैं।"
+  },
+  {
+    number: 11,
+    titleEn: "App Updates & Service Changes",
+    bodyEn: "To protect security and add features, ChatMI may deliver live update alerts and security improvements across web and Android. We reserve the right to update these Terms & Conditions with notice; continued use after updates constitutes acceptance.",
+    titleHi: "ऐप अपडेट और सेवा परिवर्तन",
+    bodyHi: "सुरक्षा और नए फ़ीचर्स के लिए ChatMI वेब और एंड्रॉयड पर लाइव अपडेट और सुरक्षा सुधार प्रदान कर सकता है। समय-समय पर इन नियम व शर्तों में संशोधन किया जा सकता है जिसकी सूचना दी जाएगी।"
+  },
+  {
+    number: 12,
+    titleEn: "Account Deletion, Liability & Grievance Redressal (India)",
+    bodyEn: "You may permanently delete your ChatMI account and personal profile data at any time via Profile settings. ChatMI is provided 'as-is' without warranties of uninterrupted availability, and our liability is limited to the maximum extent permitted by law. These Terms are governed by the laws of India and the Information Technology (Intermediary Guidelines) Rules, 2021. Grievance Officer Contact: support@chatmi.in.",
+    titleHi: "अकाउंट डिलीशन, दायित्व और शिकायत निवारण (भारत)",
+    bodyHi: "आप कभी भी प्रोफ़ाइल सेटिंग्स से अपना अकाउंट और व्यक्तिगत डेटा स्थायी रूप से हटा सकते हैं। ये नियम भारत के कानूनों और सूचना प्रौद्योगिकी (मध्यस्थ दिशानिर्देश) नियम, 2021 के अधीन हैं। किसी भी शिकायत या सहायता के लिए Grievance Officer से संपर्क करें: support@chatmi.in।"
+  }
+];
+
 /* ===================== APP STATE ===================== */
 const state = {
   lang: localStorage.getItem("chatmi_lang") || "en",
@@ -432,6 +519,38 @@ function applyLanguage(lang) {
   document.querySelectorAll(".app-lang-choice").forEach((b) => {
     b.classList.toggle("active", b.dataset.appLang === state.lang);
   });
+  renderBottomTermsSection();
+}
+
+function renderBottomTermsSection() {
+  const list = $("site-terms-list");
+  if (!list) return;
+  const hi = state.lang === "hi";
+  const badge = $("site-terms-badge");
+  const title = $("site-terms-title");
+  const sub = $("site-terms-subtitle");
+  const copy = $("site-terms-copyright");
+  const griev = $("site-terms-grievance");
+  if (badge) badge.textContent = hi ? "कानूनी • संस्करण 2.0 • प्रभावी नवंबर 2026" : "Legal • Version 2.0 • Effective November 2026";
+  if (title) title.textContent = hi ? "ChatMI — संपूर्ण नियम एवं शर्तें" : "ChatMI — Complete Terms & Conditions";
+  if (sub) sub.textContent = hi
+    ? "ChatMI वेब (chatmi.in) और ChatMI एंड्रॉयड एप्लिकेशन के सभी उपयोगकर्ताओं पर लागू।"
+    : "Applicable to all users of ChatMI Web (chatmi.in) and the ChatMI Android Application.";
+  if (copy) copy.textContent = hi
+    ? "© 2026 ChatMI (chatmi.in) • भारत में निर्मित • सर्वाधिकार सुरक्षित।"
+    : "© 2026 ChatMI (chatmi.in) • Made in India • All Rights Reserved.";
+  if (griev) griev.textContent = hi
+    ? "शिकायत अधिकारी एवं सहायता: support@chatmi.in"
+    : "Grievance Officer & Support: support@chatmi.in";
+
+  list.replaceChildren(
+    ...TERMS_CLAUSES.map((c) =>
+      el("article", { class: "terms-clause-card" }, [
+        el("h3", { text: `${c.number}. ${hi ? c.titleHi : c.titleEn}` }),
+        el("p", { text: hi ? c.bodyHi : c.bodyEn })
+      ])
+    )
+  );
 }
 
 /* ===================== AUTH FLOWS ===================== */
@@ -1645,18 +1764,26 @@ function openAdminDashboardModal() {
 }
 
 function openLegalModal(type) {
+  const hi = state.lang === "hi";
   if (type === "privacy") {
-    openModal("ChatMI Privacy Policy (chatmi.in)", [
+    openModal(hi ? "ChatMI प्राइवेसी पॉलिसी (chatmi.in)" : "ChatMI Privacy Policy (chatmi.in)", [
       el("p", { text: "ChatMI (chatmi.in) collects only the account profile, private group messages, and settings required to deliver secure real-time group messaging and HD video calling." }),
       el("p", { text: "All private groups are invite-only and protected by Cloud Firestore Zero-Trust Security Rules. We never sell your phone number, contacts, or messages to third parties." }),
       el("p", { class: "muted-xs", text: "Contact: support@chatmi.in • Domain: https://chatmi.in" })
     ]);
   } else {
-    openModal("ChatMI Terms & Conditions (v2.0)", [
-      el("p", { text: "1. Eligibility: Users must be at least 13 years old (or have parental consent under India's DPDP Act)." }),
-      el("p", { text: "2. Community Standards: Zero tolerance for hate speech, harassment, spam, fraud, or unlawful content." }),
-      el("p", { text: "3. Private Groups & Video Calls: Group admins manage invites and rules. Camera/mic permissions are used only when you join an HD video call." })
-    ]);
+    openModal(
+      hi ? "ChatMI — संपूर्ण नियम एवं शर्तें (v2.0)" : "ChatMI — Complete Terms & Conditions (v2.0)",
+      [
+        el("p", { class: "muted-xs", text: hi ? "प्रभावी तिथि: नवंबर 2026 • chatmi.in" : "Effective Date: November 2026 • chatmi.in" }),
+        ...TERMS_CLAUSES.map((c) =>
+          el("div", { class: "terms-clause-card" }, [
+            el("h3", { text: `${c.number}. ${hi ? c.titleHi : c.titleEn}` }),
+            el("p", { text: hi ? c.bodyHi : c.bodyEn })
+          ])
+        )
+      ]
+    );
   }
 }
 
