@@ -1,13 +1,7 @@
 /**
- * ChatMI Web Configuration for https://chatmi.in (Hostinger Deployment)
- *
- * Setup (takes 1 minute before uploading to Hostinger public_html):
- * 1. Open Firebase Console -> Project "gen-lang-client-0546869058" -> Project Settings -> Your apps -> Add Web App ("ChatMI Web").
- * 2. Copy your Web `apiKey` and `appId` into the fields below.
- * 3. In Firebase Console -> Authentication -> Settings -> Authorized domains, add:
- *      - chatmi.in
- *      - www.chatmi.in
- * 4. Upload all files from this /web folder into Hostinger hPanel -> File Manager -> public_html/
+ * ChatMI Web Configuration — https://chatmi.in (Hostinger Production)
+ * Connects directly to the ChatMI Firebase project (gen-lang-client-0546869058)
+ * and Cloud Firestore database shared with the ChatMI Android app.
  */
 export const CHATMI_CONFIG = {
   domain: "https://chatmi.in",
@@ -17,21 +11,34 @@ export const CHATMI_CONFIG = {
   bootstrappedAdminEmails: ["bijnor10@gmail.com"],
   firestoreDatabaseId: "ai-studio-android-chatmi-468c313a-b085-403d-8aac-9a7b571f064c",
   firebase: {
-    apiKey: "YOUR_FIREBASE_WEB_API_KEY",
+    apiKey: "AIzaSyAdBbLPJGU6hD81DYm_OgySGehTWDdMyds",
     authDomain: "gen-lang-client-0546869058.firebaseapp.com",
     projectId: "gen-lang-client-0546869058",
     storageBucket: "gen-lang-client-0546869058.firebasestorage.app",
     messagingSenderId: "214979677963",
-    appId: "YOUR_FIREBASE_WEB_APP_ID"
+    // Optional: Add your Firebase Web App ID (1:214979677963:web:...) here only if enabling Analytics.
+    // Firebase Auth & Cloud Firestore operate with the verified project credentials above without a fake appId.
+    appId: ""
   }
 };
 
+export function getFirebaseInitOptions() {
+  const opts = {};
+  for (const [k, v] of Object.entries(CHATMI_CONFIG.firebase)) {
+    if (typeof v === "string" && v.trim() !== "") {
+      opts[k] = v.trim();
+    }
+  }
+  return opts;
+}
+
 export function isFirebaseWebConfigured() {
-  const { apiKey, appId } = CHATMI_CONFIG.firebase;
+  const { apiKey, projectId, authDomain } = CHATMI_CONFIG.firebase;
   return Boolean(
     apiKey &&
-    appId &&
+    projectId &&
+    authDomain &&
     !apiKey.startsWith("YOUR_") &&
-    !appId.startsWith("YOUR_")
+    !apiKey.startsWith("REPLACE_")
   );
 }

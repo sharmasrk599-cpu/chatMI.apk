@@ -26,7 +26,7 @@ import {
   serverTimestamp,
   increment
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import { CHATMI_CONFIG, isFirebaseWebConfigured } from "./firebase-config.js";
+import { CHATMI_CONFIG, getFirebaseInitOptions, isFirebaseWebConfigured } from "./firebase-config.js";
 
 /* ===================== LOCALIZED STRINGS (EN / HI) ===================== */
 const STRINGS = {
@@ -336,13 +336,17 @@ function markLocalMessageRead(groupId, msgId) {
 let auth = null;
 let db = null;
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: "select_account" });
 
 if (isFirebaseWebConfigured()) {
-  const app = initializeApp(CHATMI_CONFIG.firebase);
-  auth = getAuth(app);
-  db = getFirestore(app, CHATMI_CONFIG.firestoreDatabaseId);
-} else {
-  $("config-banner").classList.remove("hidden");
+  try {
+    const app = initializeApp(getFirebaseInitOptions());
+    auth = getAuth(app);
+    db = getFirestore(app, CHATMI_CONFIG.firestoreDatabaseId);
+  } catch {
+    auth = null;
+    db = null;
+  }
 }
 
 function requireFirebaseConfigured(statusEl) {
@@ -351,8 +355,8 @@ function requireFirebaseConfigured(statusEl) {
     statusEl,
     "error",
     state.lang === "hi"
-      ? "कृपया पहले firebase-config.js में अपना Firebase Web apiKey और appId जोड़ें।"
-      : "Please add your Firebase Web apiKey and appId in firebase-config.js before signing in."
+      ? "अभी सर्वर से जुड़ने में समस्या आ रही है। कृपया कुछ देर बाद पुनः प्रयास करें।"
+      : "Unable to connect to ChatMI services right now. Please try again in a moment."
   );
   return false;
 }
@@ -455,15 +459,22 @@ function formatWebAuthError(err) {
   }
   if (code === "auth/unauthorized-domain") {
     return hi
-      ? "यह डोमेन Firebase Auth में Authorized Domain के रूप में नहीं जुड़ा है। कृपया Firebase Console > Authentication > Settings > Authorized domains में chatmi.in जोड़ें।"
-      : "This domain is not authorized in Firebase Auth. Please add chatmi.in in Firebase Console > Authentication > Settings > Authorized domains.";
+      ? "अभी इस डोमेन पर साइन-इन अस्थायी रूप से उपलब्ध नहीं है। कृपया कुछ देर बाद पुनः प्रयास करें या ChatMI Android ऐप का उपयोग करें।"
+      : "Sign-in is temporarily unavailable on this domain. Please try again shortly or use the ChatMI Android app.";
   }
   if (code === "auth/network-request-failed") {
     return hi
       ? "इंटरनेट कनेक्शन नहीं मिल रहा है। कृपया नेटवर्क जाँचें और पुनः प्रयास करें।"
       : "Network error. Please check your internet connection and try again.";
   }
-  return err?.message || (hi ? "साइन-अप विफल रहा। कृपया पुनः प्रयास करें।" : "Sign-up failed. Please try again.");
+  if (code === "auth/too-many-requests") {
+    return hi
+      ? "बहुत अधिक प्रयास किए गए हैं। कृपया कुछ मिनट बाद पुनः प्रयास करें।"
+      : "Too many sign-in attempts. Please wait a moment and try again.";
+  }
+  return hi
+    ? "साइन-इन पूरा नहीं हो सका। कृपया पुनः प्रयास करें।"
+    : "Could not complete sign-in. Please try again.";
 }
 
 async function performGooglePopup(redirectMeta = null) {

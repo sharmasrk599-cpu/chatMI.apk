@@ -17,20 +17,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css" />
+  <style>html,body{margin:0;background:#f3f7f7;color:#0c171a;font-family:"Plus Jakarta Sans","Noto Sans Devanagari",system-ui,-apple-system,sans-serif}.hidden{display:none!important}</style>
+  <link rel="stylesheet" href="/styles.css?v=4.2" onerror="this.onerror=null;this.href='./styles.css?v=4.2';" />
 </head>
 <body data-theme="light">
-  <!-- Setup Warning Banner (shown only if firebase-config.js still has placeholders) -->
-  <div id="config-banner" class="config-banner hidden" role="alert">
-    <div class="config-banner-inner">
-      <strong>Setup Required for Live Sync:</strong>
-      Add your Firebase Web <code>apiKey</code> &amp; <code>appId</code> in <code>firebase-config.js</code> and add <code>chatmi.in</code> to Firebase Authorized Domains.
-    </div>
-  </div>
-
   <!-- ===================== AUTH SCREEN ===================== -->
   <main id="auth-view" class="auth-view">
     <div class="auth-container">
+      <div class="auth-showcase">
       <header class="auth-brand-row">
         <div class="brand-left">
           <div class="brand-logo" aria-label="ChatMI Logo">CM</div>
@@ -64,7 +58,15 @@
         <a id="auth-android-download-link" class="btn-primary sm-btn" href="https://github.com/sharmasrk599-cpu/chatmi.apk/releases/latest/download/ChatMI.apk" download="ChatMI.apk" target="_blank" rel="noopener noreferrer">Download APK</a>
       </section>
 
-      <section class="auth-card">
+      <footer class="auth-highlights">
+        <div class="highlight-tile"><strong>Scalable</strong><span>20k+ members</span></div>
+        <div class="highlight-tile"><strong>Read Receipts</strong><span>Docs &amp; media</span></div>
+        <div class="highlight-tile"><strong>1080p Video</strong><span>Group &amp; Direct</span></div>
+      </footer>
+      </div>
+
+      <section class="auth-panel">
+        <section class="auth-card">
         <!-- Single-row 3-button Auth Mode Switcher -->
         <div class="auth-mode-row" role="tablist">
           <button type="button" class="mode-btn active" data-auth-mode="signin" role="tab" aria-selected="true">
@@ -173,13 +175,8 @@
             <a class="btn-tonal full-btn" href="https://accounts.google.com/signin/recovery" target="_blank" rel="noopener noreferrer">Recover Google Account / Password</a>
           </div>
         </form>
+        </section>
       </section>
-
-      <footer class="auth-highlights">
-        <div class="highlight-tile"><strong>Scalable</strong><span>20k+ members</span></div>
-        <div class="highlight-tile"><strong>Read Receipts</strong><span>Docs &amp; media</span></div>
-        <div class="highlight-tile"><strong>1080p Video</strong><span>Group &amp; Direct</span></div>
-      </footer>
     </div>
   </main>
 
@@ -592,6 +589,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="/app.js?v=4.2"></script>
 </body>
 </html>
