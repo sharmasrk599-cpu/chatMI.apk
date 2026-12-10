@@ -26,7 +26,7 @@ import {
   serverTimestamp,
   increment
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import { CHATMI_CONFIG, getFirebaseInitOptions, isFirebaseWebConfigured } from "./firebase-config.js";
+import { CHATMI_CONFIG, getFirebaseInitOptions, isFirebaseWebConfigured } from "./firebase-config.js?v=4.4";
 
 /* ===================== LOCALIZED STRINGS (EN / HI) ===================== */
 const STRINGS = {
@@ -569,7 +569,7 @@ function setButtonBusy(btn, busy, busyLabel) {
 }
 
 function formatWebAuthError(err) {
-  const code = err?.code || "";
+  const code = String(err?.code || "");
   const hi = state.lang === "hi";
   if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
     return hi
@@ -580,6 +580,11 @@ function formatWebAuthError(err) {
     return hi
       ? "अभी इस डोमेन पर साइन-इन अस्थायी रूप से उपलब्ध नहीं है। कृपया कुछ देर बाद पुनः प्रयास करें या ChatMI Android ऐप का उपयोग करें।"
       : "Sign-in is temporarily unavailable on this domain. Please try again shortly or use the ChatMI Android app.";
+  }
+  if (code === "auth/invalid-api-key" || code.includes("api-key-not-valid")) {
+    return hi
+      ? "लॉगिन सेवा अस्थायी रूप से उपलब्ध नहीं है। कृपया पेज रीफ़्रेश करें और पुनः प्रयास करें।"
+      : "Authentication service is temporarily unavailable. Please refresh the page and try again.";
   }
   if (code === "auth/network-request-failed") {
     return hi
@@ -596,7 +601,12 @@ function formatWebAuthError(err) {
     : "Could not complete sign-in. Please try again.";
 }
 
-async function performGooglePopup(redirectMeta = null) {
+async function performGooglePopup(redirectMeta = null, loginHint = "") {
+  const customParams = { prompt: "select_account" };
+  if (typeof loginHint === "string" && loginHint.includes("@")) {
+    customParams.login_hint = loginHint.trim().toLowerCase();
+  }
+  googleProvider.setCustomParameters(customParams);
   try {
     const result = await signInWithPopup(auth, googleProvider);
     return result.user;
@@ -1939,7 +1949,7 @@ function bindEvents() {
     state.pendingSignUp = { displayName: resolved.defaultName, phone: resolved.phone };
     setButtonBusy(submitBtn, true, state.lang === "hi" ? "खाता बन रहा है..." : "Creating Account...");
     try {
-      const user = await performGooglePopup(pendingMeta);
+      const user = await performGooglePopup(pendingMeta, !resolved.isPhone && resolved.key.includes("@") ? resolved.key : "");
       if (user) {
         await savePinAccount(resolved.key, pin, user.email || "");
         showToast(state.lang === "hi" ? "ChatMI खाता सफलतापूर्वक बन गया!" : "Account created on ChatMI!");
@@ -1979,7 +1989,7 @@ function bindEvents() {
     }
     setButtonBusy(submitBtn, true, state.lang === "hi" ? "लॉगिन हो रहा है..." : "Signing In...");
     try {
-      await performGooglePopup();
+      await performGooglePopup(null, !resolved.isPhone && resolved.key.includes("@") ? resolved.key : "");
     } catch (err) {
       setBanner(status, "error", formatWebAuthError(err));
     } finally {
@@ -2000,7 +2010,7 @@ function bindEvents() {
     if (!isValidSixDigitPin(newPin)) { setBanner(status, "error", "Enter a new exact 6-digit numeric password (0–9)."); return; }
     setButtonBusy(submitBtn, true, state.lang === "hi" ? "सत्यापित हो रहा है..." : "Verifying...");
     try {
-      const user = await performGooglePopup({ pinKey: resolved.key, pin: newPin });
+      const user = await performGooglePopup({ pinKey: resolved.key, pin: newPin }, !resolved.isPhone && resolved.key.includes("@") ? resolved.key : "");
       if (user) {
         await savePinAccount(resolved.key, newPin, user.email || "");
         setBanner(status, "success", "New 6-digit password saved! Signed in.");
